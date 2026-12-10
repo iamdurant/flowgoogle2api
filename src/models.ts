@@ -8,11 +8,22 @@ export type ModelDef = {
 
 export const MODELS: ModelDef[] = [
   {
-    id: "nano-banana-pro",
-    aliases: ["nano-banana-pro", "nano_banana_pro", "pro", "gem_pix_2", "GEM_PIX_2"],
-    rpcModel: "GEM_PIX_2",
-    modelKey: "nano_banana_pro",
-    label: "🍌 Nano Banana Pro",
+    id: "nano-banana-3",
+    aliases: [
+      "nano-banana-3",
+      "nano_banana_3",
+      "banana3",
+      "BELUGA_THINKING_MED",
+      // Keep old client model names working against Flow's current default model.
+      "nano-banana-pro",
+      "nano_banana_pro",
+      "pro",
+      "gem_pix_2",
+      "GEM_PIX_2",
+    ],
+    rpcModel: "BELUGA_THINKING_MED",
+    modelKey: "beluga_display",
+    label: "🍌 Nano Banana 3",
   },
   {
     id: "nano-banana-2.1",

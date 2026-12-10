@@ -137,12 +137,9 @@ async function runOnAccount(acc: Account, workerIndex: number, model: ModelDef, 
 
     const out: GeneratedImage[] = [];
 
-    // The direct generation RPC always renders 16:9. For any other ratio we go
-    // through the Flow agent, which reads the ratio hint from the prompt.
-    // The agent path returns media ids only, so bytes come from the 2K upscaler.
-    // With a live Chrome attached we can use the agent for everything: it is the
-    // only path that honours the requested aspect ratio, for both text-to-image
-    // and edits. Without it we fall back to the direct RPC (16:9 only).
+    // The direct generation RPC accepts the aspect enum for text-to-image and
+    // edits. Agent mode remains an explicit opt-in path and reads the ratio hint
+    // from the prompt.
     const useAgent = config.agentMode;
 
     if (useAgent) {

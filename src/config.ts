@@ -7,7 +7,7 @@ export const config = {
   logsFile: process.env.LOGS_FILE || "data/logs.jsonl",
   publicBaseUrl: process.env.PUBLIC_BASE_URL || "",
   proxyUrl: process.env.FLOW_PROXY || process.env.HTTPS_PROXY || process.env.HTTP_PROXY || "",
-  defaultModel: process.env.DEFAULT_MODEL || "nano-banana-pro",
+  defaultModel: process.env.DEFAULT_MODEL || "nano-banana-3",
   defaultAspect: process.env.DEFAULT_ASPECT || "16:9",
   default2k: (process.env.DEFAULT_2K || "true") !== "false",
   imageDir: process.env.IMAGE_DIR || "data/images",

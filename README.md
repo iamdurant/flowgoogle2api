@@ -7,7 +7,7 @@
 ## 特性
 
 - **OpenAI 兼容**：`/v1/models`、`/v1/images/generations`、`/v1/images/edits`、`/v1/chat/completions`
-- **模型**：`nano-banana-pro`、`nano-banana-2.1`、`nano-banana-2-lite`
+- **模型**：`nano-banana-3`、`nano-banana-2.1`、`nano-banana-2-lite`；`nano-banana-pro` 保留为 Nano Banana 3 的旧别名
 - **五档比例**：1:1 / 4:3 / 3:4 / 16:9 / 9:16，按 `size` 就近映射，或用 `aspect_ratio` 直接指定
 - **2K 输出**：生成后走一次 `SPrCad` 重塑；失败重试一次，仍失败则降级返回 1K，而不是整单报错
 - **多账号**：单个 Chrome 进程，每账号一个隔离 BrowserContext，每账号 N 个 worker 标签页
@@ -69,7 +69,7 @@ npm start
 | 字段 | 说明 |
 |---|---|
 | `prompt` | 必填 |
-| `model` | `nano-banana-pro`（默认）/ `nano-banana-2.1` / `nano-banana-2-lite` |
+| `model` | `nano-banana-3`（默认；兼容旧别名 `nano-banana-pro`）/ `nano-banana-2.1` / `nano-banana-2-lite` |
 | `n` | 1–4；内部拆成 n 个并发生成，全部完成后统一返回 |
 | `size` | 如 `1536x1024`，按比例就近映射到五档 |
 | `aspect_ratio` | `1:1` / `4:3` / `3:4` / `16:9` / `9:16`，优先于 `size` |
@@ -139,7 +139,7 @@ multipart：`image`（可重复，最多 4 张）+ `prompt` + 上表其余字段
 | `AUTH_KEY` | 空 | 下游鉴权；留空不校验，仅建议本地 |
 | `FLOW_PROXY` | 空 | 访问 Google 的代理，浏览器与图片下载共用 |
 | `PUBLIC_BASE_URL` | `http://127.0.0.1:$PORT` | 图片链接基地址，对外服务必须设置 |
-| `DEFAULT_MODEL` / `DEFAULT_ASPECT` / `DEFAULT_2K` | `nano-banana-pro` / `16:9` / `true` | 下游未指定时的默认值 |
+| `DEFAULT_MODEL` / `DEFAULT_ASPECT` / `DEFAULT_2K` | `nano-banana-3` / `16:9` / `true` | 下游未指定时的默认值 |
 | `GENERATE_TIMEOUT_MS` | 180000 | 单张生成的超时，排队时间不计入 |
 | `IMAGE_TTL_MS` | 3600000 | 托管图片保留时长 |
 | `CHROME_HEADLESS` | true | 设为 false 可看到浏览器 |

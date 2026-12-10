@@ -6,12 +6,14 @@
 
 | 展示名 | 生成请求 model | 项目设置 modelKey |
 |---|---|---|
-| 🍌 Nano Banana Pro | `GEM_PIX_2` | `nano_banana_pro` |
+| 🍌 Nano Banana 3（2026-12 当前网页） | `BELUGA_THINKING_MED` | `beluga_display` |
 | 🍌 Nano Banana 2 Lite | `HARBOR_SEAL` | `harbor_seal` |
 | 🍌 Nano Banana 2.1 | `BELUGA` | `beluga_display` |
 | 🍌 Nano Banana 2（旧） | `NARWHAL` | `narwhal_display` |
 | 2K 高清重塑 | `GEM_PIX_2_UPSAMPLE_2K` | — |
 | 4K 高清重塑 | `GEM_PIX_2_UPSAMPLE_4K` | — |
+
+2026-12-10 使用网页版本 `boq_labs-ai-sandbox-frontend_20261208.18_p0` 实测：当前界面将 Nano Banana 3 作为默认图片模型，`ogiZ0b` 请求中的模型值为 `BELUGA_THINKING_MED`。旧 `GEM_PIX_2` 在该账号返回 `PUBLIC_ERROR_MODEL_ACCESS_DENIED`；兼容 API 将 `nano-banana-pro` 作为 Nano Banana 3 的旧别名。
 
 ## 2. 账号凭据
 
@@ -62,7 +64,7 @@ f.req=<urlencode(JSON.stringify([[[rpcid, JSON.stringify(inner), null, "generic"
 
 ```json
 [null,
- [[null, null, <refs|null>, <seed>, 3, "<GEM_PIX_2|BELUGA|HARBOR_SEAL>", null, <ctx>,
+ [[null, null, <refs|null>, <seed>, 3, "<BELUGA_THINKING_MED|BELUGA|HARBOR_SEAL>", null, <ctx>,
    [[["<prompt>"]]], null, null, null, null, "<UUID1>"]],
  1, <ctx>, ["<UUID2>"]]
 ```
