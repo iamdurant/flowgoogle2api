@@ -84,12 +84,13 @@ app.post("/v1/images/generations", async (req, reply) => {
   const aspect = aspectOf(body.size, body.aspect_ratio);
   const format = body.response_format === "b64_json" ? "b64_json" : "url";
   const modelName = String(body.model || config.defaultModel);
+  const n = Number(body.n || 1);
 
   try {
     const images = await generateImages({
       prompt,
       modelName: body.model,
-      n: Number(body.n || 1),
+      n,
       aspect,
       upscale2k: body.quality === "2k" ? true : body.quality === "1k" ? false : config.default2k,
     });
@@ -100,6 +101,7 @@ app.post("/v1/images/generations", async (req, reply) => {
       model: modelName,
       aspect,
       resolution: actualResolution(images),
+      n,
       prompt: prompt,
       kind: "generate",
       account: images[0]?.account,
@@ -114,6 +116,7 @@ app.post("/v1/images/generations", async (req, reply) => {
       ok: false,
       model: modelName,
       aspect,
+      n,
       prompt: prompt,
       kind: "generate",
       error: String(e?.message || e).slice(0, 300),
@@ -220,6 +223,7 @@ app.post("/v1/images/edits", async (req, reply) => {
       model: editModel,
       aspect: editAspect,
       resolution: actualResolution(out),
+      n,
       prompt: prompt.trim(),
       kind: "edit",
       account: out[0]?.account,
@@ -234,6 +238,7 @@ app.post("/v1/images/edits", async (req, reply) => {
       ok: false,
       model: editModel,
       aspect: editAspect,
+      n,
       prompt: prompt.trim(),
       kind: "edit",
       error: String(e?.message || e).slice(0, 300),
@@ -269,12 +274,13 @@ app.post("/v1/chat/completions", async (req, reply) => {
   const started = Date.now();
   const chatAspect = config.defaultAspect;
   const chatModel = String(body.model || config.defaultModel);
+  const n = Number(body.n || 1);
 
   try {
     const images = await generateImages({
       prompt,
       modelName: body.model,
-      n: Number(body.n || 1),
+      n,
       aspect: chatAspect,
       upscale2k: config.default2k,
     });
@@ -285,6 +291,7 @@ app.post("/v1/chat/completions", async (req, reply) => {
       model: chatModel,
       aspect: chatAspect,
       resolution: actualResolution(images),
+      n,
       prompt: prompt,
       kind: "chat",
       account: images[0]?.account,
@@ -338,6 +345,7 @@ app.post("/v1/chat/completions", async (req, reply) => {
       ok: false,
       model: chatModel,
       aspect: chatAspect,
+      n,
       prompt: prompt,
       kind: "chat",
       error: String(e?.message || e).slice(0, 300),
@@ -382,6 +390,23 @@ app.get("/admin", async (req, reply) => reply.type("text/html; charset=utf-8").s
 
 app.get("/admin/api/accounts", async () => ({ data: accountPool.snapshot() }));
 
+app.get("/admin/api/accounts/export", async (_req, reply) => {
+  const date = new Date().toISOString().slice(0, 10);
+  const accounts = accountPool.all().map((account) => ({
+    id: account.id,
+    ...(account.email ? { email: account.email } : {}),
+    ...(typeof account.disabled === "boolean" ? { disabled: account.disabled } : {}),
+    cookies: account.cookies.map((cookie) => ({ ...cookie })),
+    ...(account.lastCookieRefreshAt ? { lastCookieRefreshAt: account.lastCookieRefreshAt } : {}),
+    ...(account.lastCookieRefreshResult ? { lastCookieRefreshResult: account.lastCookieRefreshResult } : {}),
+  }));
+  return reply
+    .header("content-disposition", `attachment; filename="flow-accounts-${date}.json"`)
+    .header("cache-control", "no-store")
+    .type("application/json; charset=utf-8")
+    .send({ version: 1, exportedAt: new Date().toISOString(), accounts });
+});
+
 app.post("/admin/api/accounts", async (req, reply) => {
   const body = (req.body || {}) as any;
   const id = String(body.id || "").trim() || "main";
@@ -389,7 +414,16 @@ app.post("/admin/api/accounts", async (req, reply) => {
   if (Array.isArray(body.cookies)) {
     cookies = body.cookies
       .filter((c: any) => c && typeof c.name === "string" && typeof c.value === "string")
-      .map((c: any) => ({ name: c.name, value: c.value, domain: String(c.domain || ".google.com"), path: c.path || "/" }));
+      .map((c: any): CookieRecord => ({
+        name: c.name,
+        value: c.value,
+        domain: String(c.domain || ".google.com"),
+        path: String(c.path || "/"),
+        ...(Number.isFinite(Number(c.expires)) && Number(c.expires) > 0 ? { expires: Number(c.expires) } : {}),
+        ...(typeof c.secure === "boolean" ? { secure: c.secure } : {}),
+        ...(typeof c.httpOnly === "boolean" ? { httpOnly: c.httpOnly } : {}),
+        ...(c.sameSite === "Strict" || c.sameSite === "Lax" || c.sameSite === "None" ? { sameSite: c.sameSite } : {}),
+      }));
   } else if (typeof body.cookie === "string") {
     cookies = parseCookieHeader(body.cookie);
   }
@@ -404,9 +438,15 @@ app.post("/admin/api/accounts", async (req, reply) => {
   const existing = accountPool.all().find((a) => a.id === id);
   accountPool.addOrUpdate({
     id,
-    email: existing?.email,
+    email: typeof body.email === "string" && body.email.trim() ? body.email.trim() : existing?.email,
     disabled: typeof body.disabled === "boolean" ? body.disabled : existing?.disabled,
     cookies,
+    lastCookieRefreshAt: Number.isFinite(Number(body.lastCookieRefreshAt)) && Number(body.lastCookieRefreshAt) > 0
+      ? Number(body.lastCookieRefreshAt)
+      : existing?.lastCookieRefreshAt,
+    lastCookieRefreshResult: body.lastCookieRefreshResult === "success" || body.lastCookieRefreshResult === "auth_required" || body.lastCookieRefreshResult === "error"
+      ? body.lastCookieRefreshResult
+      : existing?.lastCookieRefreshResult,
   });
   // Drop any live context: it still holds the previous cookie jar.
   await browserHub.closeAccount(id);

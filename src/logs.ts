@@ -10,6 +10,7 @@ export type LogEntry = {
   model: string;
   aspect: string;
   resolution?: "1k" | "2k" | "mixed";
+  n?: number;
   prompt: string;
   kind?: "generate" | "edit" | "chat";
   error?: string;

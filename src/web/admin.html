@@ -173,6 +173,9 @@
     <div class="section-head">
       <h2>账号</h2>
       <div class="row">
+        <button class="btn" id="accImport">导入</button>
+        <input id="accImportFile" type="file" accept=".json,application/json" hidden>
+        <button class="btn" id="accExport">导出</button>
         <button class="btn" id="accRefresh">刷新</button>
         <button class="btn" id="accSelectAll">全选</button>
         <button class="btn" id="accDeleteSel" disabled>删除所选</button>
@@ -488,6 +491,83 @@ function refresh() {
 }
 
 $("accRefresh").onclick = function () { refresh(); toast("已刷新"); };
+$("accExport").onclick = function () {
+  var button = $("accExport");
+  button.disabled = true;
+  fetch("/admin/api/accounts/export", { headers: { authorization: "Bearer " + key } }).then(function (res) {
+    if (res.status === 401) { showLogin("密钥已失效，请重新输入", "bad"); throw new Error("unauthorized"); }
+    if (!res.ok) return res.json().catch(function () { return {}; }).then(function (body) {
+      throw new Error((body.error && body.error.message) || "HTTP " + res.status);
+    });
+    return res.blob();
+  }).then(function (blob) {
+    var url = URL.createObjectURL(blob);
+    var link = document.createElement("a");
+    link.href = url;
+    link.download = "flow-accounts-" + new Date().toISOString().slice(0, 10) + ".json";
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+    toast("账号文件已导出", "ok");
+  }).catch(function (e) {
+    if (e.message !== "unauthorized") toast("导出失败：" + e.message, "bad");
+  }).then(function () { button.disabled = false; });
+};
+$("accImport").onclick = function () { $("accImportFile").click(); };
+$("accImportFile").onchange = function () {
+  var input = $("accImportFile");
+  var file = input.files && input.files[0];
+  input.value = "";
+  if (!file) return;
+  file.text().then(function (text) {
+    var parsed;
+    try { parsed = JSON.parse(text); } catch (_) { throw new Error("JSON 解析失败"); }
+    var accounts = Array.isArray(parsed) ? parsed : parsed && parsed.accounts;
+    if (!Array.isArray(accounts) || !accounts.length) throw new Error("文件中没有账号");
+    var ids = {};
+    accounts.forEach(function (account) {
+      if (!account || typeof account.id !== "string" || !account.id.trim()) throw new Error("账号缺少有效 ID");
+      if (!Array.isArray(account.cookies) || !account.cookies.length) throw new Error("账号 " + account.id + " 没有 Cookie");
+      if (ids[account.id]) throw new Error("文件中存在重复账号 ID：" + account.id);
+      ids[account.id] = true;
+    });
+    return accounts;
+  }).then(function (accounts) {
+    if (!accounts) return;
+    var button = $("accImport");
+    var succeeded = [];
+    var failed = [];
+    button.disabled = true;
+    var chain = Promise.resolve();
+    accounts.forEach(function (account, index) {
+      chain = chain.then(function () {
+        button.textContent = "导入 " + (index + 1) + "/" + accounts.length;
+        var body = { id: account.id, cookies: account.cookies };
+        if (typeof account.email === "string") body.email = account.email;
+        if (typeof account.disabled === "boolean") body.disabled = account.disabled;
+        if (account.lastCookieRefreshAt != null) body.lastCookieRefreshAt = account.lastCookieRefreshAt;
+        if (account.lastCookieRefreshResult != null) body.lastCookieRefreshResult = account.lastCookieRefreshResult;
+        return api("/admin/api/accounts", { method: "POST", body: JSON.stringify(body) })
+          .then(function () { succeeded.push(account.id); })
+          .catch(function (e) {
+            if (e.message === "unauthorized") throw e;
+            failed.push({ id: account.id, error: e.message });
+          });
+      });
+    });
+    return chain.then(function () {
+      refresh();
+      if (!failed.length) toast("已导入并校验 " + succeeded.length + " 个账号", "ok");
+      else {
+        var summary = failed.slice(0, 3).map(function (item) { return item.id + "：" + item.error; }).join("；");
+        toast("导入完成：成功 " + succeeded.length + "，失败 " + failed.length + (summary ? "。" + summary : ""), "bad");
+      }
+    }).finally(function () { button.disabled = false; button.textContent = "导入"; });
+  }).catch(function (e) {
+    if (e.message !== "unauthorized") toast("导入失败：" + e.message, "bad");
+  });
+};
 $("accPrev").onclick = function () { if (accState.page > 1) { accState.page--; accState.selected = {}; renderAccounts(); } };
 $("accNext").onclick = function () { if (accState.page < accPageCount()) { accState.page++; accState.selected = {}; renderAccounts(); } };
 $("accAllCheck").onchange = function () {
@@ -608,6 +688,7 @@ function showLogDetail(id) {
     + '<dt>模型</dt><dd class="mono">' + esc(l.model) + '</dd>'
     + '<dt>比例</dt><dd class="mono">' + esc(l.aspect) + '</dd>'
     + '<dt>分辨率</dt><dd class="mono">' + resolutionLabel(l.resolution) + '</dd>'
+    + '<dt>张数 (n)</dt><dd class="num">' + (l.n == null ? "—" : esc(l.n)) + '</dd>'
     + '<dt>账号</dt><dd class="mono">' + esc(l.account || "—") + '</dd>'
     + '<dt>格式</dt><dd class="mono">' + esc(l.format || "—") + '</dd>'
     + '<dt>大小</dt><dd class="num">' + humansize(l.bytes) + '</dd>'
