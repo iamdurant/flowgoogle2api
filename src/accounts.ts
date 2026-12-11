@@ -196,6 +196,7 @@ export class AccountPool {
   private inflight = new Map<string, number>();
   private refreshingCookies = new Set<string>();
   private workerCursor = new Map<string, number>();
+  private acquireCursor = 0;
   private cursor = 0;
   /** Worker tabs that already completed one generation; missing = still cold. */
   private rampDone = new Map<string, Set<number>>();
@@ -331,7 +332,7 @@ export class AccountPool {
     });
   }
 
-  /** Least-loaded account plus a worker index (tab) for concurrent requests. */
+  /** Least-loaded eligible account; ties rotate so sequential requests spread too. */
   acquire(modelRpc: string): { account: Account; workerIndex: number } | null {
     const now = Date.now();
     const workers = Math.max(1, config.workersPerAccount);
@@ -343,8 +344,31 @@ export class AccountPool {
         (this.rt(a.id).cooldownUntil[modelRpc] || 0) <= now
     );
     if (!list.length) return null;
-    list.sort((a, b) => (this.inflight.get(a.id) || 0) - (this.inflight.get(b.id) || 0));
-    const acc = list[0];
+
+    let leastLoad = Infinity;
+    for (const account of list) {
+      leastLoad = Math.min(leastLoad, this.inflight.get(account.id) || 0);
+    }
+    const leastLoadedIds = new Set(
+      list.filter((account) => (this.inflight.get(account.id) || 0) === leastLoad).map((account) => account.id)
+    );
+
+    // Walk the configured account order from the last winner, but only select
+    // among the least-loaded accounts. This keeps parallel work balanced while
+    // rotating ties across separate serial calls.
+    const start = this.acquireCursor % this.accounts.length;
+    let acc: Account | undefined;
+    for (let offset = 0; offset < this.accounts.length; offset++) {
+      const index = (start + offset) % this.accounts.length;
+      const candidate = this.accounts[index];
+      if (candidate && leastLoadedIds.has(candidate.id)) {
+        acc = candidate;
+        this.acquireCursor = (index + 1) % this.accounts.length;
+        break;
+      }
+    }
+    if (!acc) return null;
+
     this.inflight.set(acc.id, (this.inflight.get(acc.id) || 0) + 1);
     const next = this.workerCursor.get(acc.id) || 0;
     this.workerCursor.set(acc.id, next + 1);

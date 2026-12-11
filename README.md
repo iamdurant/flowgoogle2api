@@ -108,6 +108,8 @@ multipart：`image`（可重复，最多 4 张）+ `prompt` + 上表其余字段
 | `MAX_CONCURRENCY` | 128 | 全局同时在跑的上游请求数，超出排队 |
 | `QUEUE_TIMEOUT_MS` | 120000 | 排队超时后返回 429 |
 
+**账号调度**：优先选择当前在途请求最少的可用账号；负载相同时按账号列表轮询，因此串行请求也会依次轮换账号。
+
 **预热斜坡**：服务启动（或账号 context 被回收重建）后，每个账号的前 N 个请求严格串行，每个 worker 标签页成功出图一次才放开并发。原因——触发风控(PUBLIC_ERROR_UNUSUAL_ACTIVITY)；逐个预热后，同样的并发就不再触发风控。日志里出现 `warmup ramp complete for <id> (N tabs)` 表示斜坡结束，`risk control flagged <id> on worker <k>` 表示某个标签页被判定异常。
 
 其他实测结论：
