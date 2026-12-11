@@ -49,8 +49,12 @@ docker compose up -d --build
 ```bash
 npm install
 cp .env.example .env
+# Replace with a proxy address reachable from this process
+export FLOW_PROXY="http://proxy-host:proxy-port"
 npm start
 ```
+
+Node/Undici 不会自动沿用桌面 Chrome 的系统代理；本地启动时要在 shell 中设置 `FLOW_PROXY`。Docker 部署也要让容器能访问该代理地址。
 
 ## 导入账号
 
@@ -58,7 +62,7 @@ npm start
 2. Application → Cookies → `https://accounts.google.com` → 复制 `LSID` 的值，追加到上一步末尾：`; LSID=...`
 3. 打开 `http://<host>:3000/admin`，输入 `AUTH_KEY`，新增账号并粘贴保存
 
-保存前服务会用这份 cookie 请求一次 `flow.google.com`，页面内有 `SNlM0e`（已登录）才写入。之后上游下发的 `Set-Cookie`（`SIDCC`、`__Secure-1PSIDTS` 等轮换）会被合并回账号并落盘，所以**持续被调用的账号不会因轮换过期**；长期闲置仍需重新导入。
+保存前服务会请求 Google 的 `RotateCookiesPage` 校验登录 Cookie，并把响应轮换出的 Cookie 一并保存。账号空闲时，服务默认每 30 分钟发起一次同样的 HTTP 请求；`SIDCC` 等轮换值会合并回账号并落盘，因此账号不需要靠生成请求来续期。Google 撤销会话或要求重新验证时，仍需重新登录并导入 Cookie。
 
 ## 接口
 
@@ -138,6 +142,7 @@ multipart：`image`（可重复，最多 4 张）+ `prompt` + 上表其余字段
 |---|---|---|
 | `AUTH_KEY` | 空 | 下游鉴权；留空不校验，仅建议本地 |
 | `FLOW_PROXY` | 空 | 访问 Google 的代理，浏览器与图片下载共用 |
+| `COOKIE_REFRESH_INTERVAL_MS` | 1800000 | 空闲账号的 Cookie 轮换间隔，最小 60000 毫秒 |
 | `PUBLIC_BASE_URL` | `http://127.0.0.1:$PORT` | 图片链接基地址，对外服务必须设置 |
 | `DEFAULT_MODEL` / `DEFAULT_ASPECT` / `DEFAULT_2K` | `nano-banana-3` / `16:9` / `true` | 下游未指定时的默认值 |
 | `GENERATE_TIMEOUT_MS` | 180000 | 单张生成的超时，排队时间不计入 |
@@ -145,6 +150,8 @@ multipart：`image`（可重复，最多 4 张）+ `prompt` + 上表其余字段
 | `CHROME_HEADLESS` | true | 设为 false 可看到浏览器 |
 | `CHROME_CDP_URL` | 空 | 复用已运行的 Chrome；生产环境留空，服务自动拉起 |
 | `ACCOUNTS_FILE` / `STATS_FILE` / `LOGS_FILE` | `data/...` | 数据文件路径 |
+
+`FLOW_PROXY` 应使用可从服务进程访问的 HTTP(S) 代理地址；配置 Chrome 桌面代理本身不会让 Node 后台请求自动走代理。
 
 ## 部署
 
@@ -162,7 +169,7 @@ docker compose up -d --build
 
 | 现象 | 处理 |
 |---|---|
-| `AUTH_REQUIRED ... no SNlM0e` | cookie 失效，在 `/admin` 重新导入（记得补 `LSID`） |
+| Cookie 校验返回 401 | Google 已拒绝当前会话；重新登录后在 `/admin` 导入 Cookie（需要时补 `LSID`） |
 | `PUBLIC_ERROR_UNUSUAL_ACTIVITY` | 风控。等几分钟；检查启动后是否完整走完预热斜坡 |
 | `PER_MODEL_DAILY_QUOTA_REACHED` | 该账号该模型当日额度用尽，换模型或加账号 |
 | `429 server busy` | 全局并发已满，调大 `MAX_CONCURRENCY` 或加账号 |

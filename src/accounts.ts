@@ -2,13 +2,24 @@ import fs from "node:fs";
 import path from "node:path";
 import { config } from "./config.js";
 
-export type CookieRecord = { name: string; value: string; domain: string; path?: string };
+export type CookieRecord = {
+  name: string;
+  value: string;
+  domain: string;
+  path?: string;
+  expires?: number;
+  secure?: boolean;
+  httpOnly?: boolean;
+  sameSite?: "Strict" | "Lax" | "None";
+};
 
 export type Account = {
   id: string;
   email?: string;
   cookies: CookieRecord[];
   disabled?: boolean;
+  lastCookieRefreshAt?: number;
+  lastCookieRefreshResult?: "success" | "auth_required" | "error";
 };
 
 export type AccountRuntime = {
@@ -43,7 +54,18 @@ function normalizeCookies(raw: unknown): CookieRecord[] {
   if (Array.isArray(raw)) {
     return raw
       .filter((c: any) => c && typeof c.name === "string" && typeof c.value === "string")
-      .map((c: any) => ({ name: c.name, value: c.value, domain: String(c.domain || ".google.com"), path: c.path || "/" }));
+    .map((c: any) => ({
+      name: c.name,
+      value: c.value,
+      domain: String(c.domain || ".google.com"),
+      path: String(c.path || "/"),
+      ...(Number(c.expires) > 0 ? { expires: Number(c.expires) } : {}),
+      ...(typeof c.secure === "boolean" ? { secure: c.secure } : {}),
+      ...(typeof c.httpOnly === "boolean" ? { httpOnly: c.httpOnly } : {}),
+      ...(c.sameSite === "Strict" || c.sameSite === "Lax" || c.sameSite === "None"
+        ? { sameSite: c.sameSite }
+        : {}),
+    }));
   }
   if (raw && typeof raw === "object") {
     return Object.entries(raw as Record<string, string>)
@@ -59,33 +81,109 @@ function domainMatches(domain: string, host: string): boolean {
 }
 
 /** Build a Cookie header for a specific host; flow.google.com needs its own OSID cookies. */
-export function cookieHeader(cookies: CookieRecord[], host: string): string {
+function pathMatches(cookiePath: string, requestPath: string): boolean {
+  if (requestPath === cookiePath) return true;
+  if (!requestPath.startsWith(cookiePath)) return false;
+  return cookiePath.endsWith("/") || requestPath[cookiePath.length] === "/";
+}
+
+/** Build a host/path-scoped Cookie header; Flow has host-specific OSID cookies. */
+export function cookieHeader(cookies: CookieRecord[], host: string, requestPath = "/"): string {
+  const now = Date.now() / 1000;
   return cookies
-    .filter((c) => c.name && c.value && domainMatches(c.domain, host))
+    .filter((c) =>
+      c.name &&
+      c.value &&
+      domainMatches(c.domain, host) &&
+      (!c.expires || c.expires <= 0 || c.expires > now) &&
+      pathMatches(c.path || "/", requestPath)
+    )
     .sort((a, b) => (b.path || "/").length - (a.path || "/").length)
     .map((c) => c.name + "=" + c.value)
     .join("; ");
 }
 
-function parseSetCookie(line: string, fallbackDomain: string) {
+type ParsedSetCookie = CookieRecord & { remove: boolean };
+
+function parseSetCookie(line: string, responseUrl: string): ParsedSetCookie | null {
   const parts = line.split(";");
   const first = parts[0] || "";
   const eq = first.indexOf("=");
   if (eq <= 0) return null;
   const name = first.slice(0, eq).trim();
   const value = first.slice(eq + 1).trim();
-  let domain = fallbackDomain;
+  let domain = new URL(responseUrl).hostname.toLowerCase();
   let path = "/";
   let remove = false;
+  let expires: number | undefined;
+  let secure = false;
+  let httpOnly = false;
+  let sameSite: CookieRecord["sameSite"];
+  let maxAge: number | undefined;
   for (const attr of parts.slice(1)) {
     const i = attr.indexOf("=");
     const key = (i >= 0 ? attr.slice(0, i) : attr).trim().toLowerCase();
     const v = i >= 0 ? attr.slice(i + 1).trim() : "";
-    if (key === "domain" && v) domain = v;
+    if (key === "domain" && v) domain = v.startsWith(".") ? v.toLowerCase() : `.${v.toLowerCase()}`;
     else if (key === "path" && v) path = v;
-    else if (key === "max-age" && Number(v) <= 0) remove = true;
+    else if (key === "max-age" && Number.isFinite(Number(v))) maxAge = Number(v);
+    else if (key === "expires" && v) {
+      const parsed = Date.parse(v);
+      if (Number.isFinite(parsed)) expires = parsed / 1000;
+    } else if (key === "secure") secure = true;
+    else if (key === "httponly") httpOnly = true;
+    else if (key === "samesite") {
+      const normalized = v.toLowerCase();
+      if (normalized === "strict") sameSite = "Strict";
+      else if (normalized === "lax") sameSite = "Lax";
+      else if (normalized === "none") sameSite = "None";
+    }
   }
-  return { name, value, domain, path, remove };
+  if (maxAge !== undefined) {
+    expires = Date.now() / 1000 + maxAge;
+    if (maxAge <= 0) remove = true;
+  }
+  if (expires !== undefined && expires <= Date.now() / 1000) remove = true;
+  return {
+    name,
+    value,
+    domain,
+    path,
+    ...(expires !== undefined && expires > 0 ? { expires } : {}),
+    secure,
+    httpOnly,
+    ...(sameSite ? { sameSite } : {}),
+    remove,
+  };
+}
+
+/** Merge Set-Cookie lines with a scoped cookie snapshot, including deletions. */
+export function mergeSetCookieRecords(
+  cookies: CookieRecord[],
+  lines: string[] | string | undefined,
+  responseUrl: string
+): CookieRecord[] {
+  if (!lines) return cookies;
+  const next = cookies.map((cookie) => ({ ...cookie }));
+  const setCookieLines = Array.isArray(lines) ? lines : [lines];
+  for (const line of setCookieLines) {
+    const parsed = parseSetCookie(line, responseUrl);
+    if (!parsed) continue;
+    const idx = next.findIndex(
+      (cookie) =>
+        cookie.name === parsed.name &&
+        cookie.domain === parsed.domain &&
+        (cookie.path || "/") === parsed.path
+    );
+    if (parsed.remove) {
+      if (idx >= 0) next.splice(idx, 1);
+      continue;
+    }
+    const { remove: _remove, ...cookie } = parsed;
+    if (idx >= 0) next[idx] = cookie;
+    else next.push(cookie);
+  }
+  return next;
 }
 
 export class AccountPool {
@@ -96,6 +194,7 @@ export class AccountPool {
   /** Last counters written to disk, so re-importing cookies keeps the history. */
   private storedStats = new Map<string, { success: number; failure: number; lastError?: string; lastSuccessAt?: number; lastFailureAt?: number }>();
   private inflight = new Map<string, number>();
+  private refreshingCookies = new Set<string>();
   private workerCursor = new Map<string, number>();
   private cursor = 0;
   /** Worker tabs that already completed one generation; missing = still cold. */
@@ -237,7 +336,11 @@ export class AccountPool {
     const now = Date.now();
     const workers = Math.max(1, config.workersPerAccount);
     const list = this.accounts.filter(
-      (a) => !a.disabled && !this.rt(a.id).authFailed && (this.rt(a.id).cooldownUntil[modelRpc] || 0) <= now
+      (a) =>
+        !a.disabled &&
+        !this.refreshingCookies.has(a.id) &&
+        !this.rt(a.id).authFailed &&
+        (this.rt(a.id).cooldownUntil[modelRpc] || 0) <= now
     );
     if (!list.length) return null;
     list.sort((a, b) => (this.inflight.get(a.id) || 0) - (this.inflight.get(b.id) || 0));
@@ -300,9 +403,21 @@ export class AccountPool {
     return this.inflight.get(id) || 0;
   }
 
+  beginCookieRefresh(id: string): boolean {
+    if (this.refreshingCookies.has(id) || this.inflightOf(id) > 0) return false;
+    this.refreshingCookies.add(id);
+    return true;
+  }
+
+  endCookieRefresh(id: string) {
+    this.refreshingCookies.delete(id);
+  }
+
   pick(modelRpc: string): Account | null {
     const now = Date.now();
-    const list = this.accounts.filter((a) => !a.disabled && !this.rt(a.id).authFailed);
+    const list = this.accounts.filter(
+      (a) => !a.disabled && !this.refreshingCookies.has(a.id) && !this.rt(a.id).authFailed
+    );
     if (!list.length) return null;
     for (let i = 0; i < list.length; i++) {
       const acc = list[(this.cursor + i) % list.length];
@@ -332,6 +447,8 @@ export class AccountPool {
       email: a.email,
       disabled: a.disabled,
       cookies: a.cookies,
+      lastCookieRefreshAt: a.lastCookieRefreshAt,
+      lastCookieRefreshResult: a.lastCookieRefreshResult,
     }));
     fs.writeFileSync(file, JSON.stringify({ accounts: data }, null, 2) + "\n");
   }
@@ -345,35 +462,12 @@ export class AccountPool {
    * every response. A static jar is rejected once that rotation is missed, so
    * fold the new values back into the account and persist them.
    */
-  applySetCookies(id: string, lines: string[] | string | undefined, fallbackDomain = ".google.com") {
+  applySetCookies(id: string, lines: string[] | string | undefined, responseUrl = "https://flow.google.com/") {
     if (!lines) return;
-    const list = Array.isArray(lines) ? lines : [lines];
     const acc = this.accounts.find((a) => a.id === id);
     if (!acc) return;
-    let changed = false;
-    for (const line of list) {
-      const c = parseSetCookie(line, fallbackDomain);
-      if (!c) continue;
-      const idx = acc.cookies.findIndex((x) => x.name === c.name && x.domain === c.domain);
-      if (c.remove) {
-        if (idx >= 0) {
-          acc.cookies.splice(idx, 1);
-          changed = true;
-        }
-        continue;
-      }
-      if (idx >= 0) {
-        if (acc.cookies[idx].value !== c.value) {
-          acc.cookies[idx].value = c.value;
-          changed = true;
-        }
-        acc.cookies[idx].path = c.path;
-      } else {
-        acc.cookies.push({ name: c.name, value: c.value, domain: c.domain, path: c.path });
-        changed = true;
-      }
-    }
-    if (changed) this.scheduleSave();
+    const next = mergeSetCookieRecords(acc.cookies, lines, responseUrl);
+    this.replaceCookies(id, next);
   }
 
   private scheduleSave() {
@@ -387,7 +481,17 @@ export class AccountPool {
 
   replaceCookies(id: string, cookies: CookieRecord[]) {
     const acc = this.accounts.find((a) => a.id === id);
-    if (acc) acc.cookies = cookies;
+    if (!acc || JSON.stringify(acc.cookies) === JSON.stringify(cookies)) return;
+    acc.cookies = cookies;
+    this.scheduleSave();
+  }
+
+  recordCookieRefresh(id: string, result: "success" | "auth_required" | "error") {
+    const acc = this.accounts.find((a) => a.id === id);
+    if (!acc) return;
+    acc.lastCookieRefreshAt = Date.now();
+    acc.lastCookieRefreshResult = result;
+    this.scheduleSave();
   }
 
   snapshot() {
@@ -407,6 +511,8 @@ export class AccountPool {
         lastError: r.lastError ?? null,
         lastSuccessAt: r.lastSuccessAt ?? null,
         lastFailureAt: r.lastFailureAt ?? null,
+        lastCookieRefreshAt: a.lastCookieRefreshAt ?? null,
+        lastCookieRefreshResult: a.lastCookieRefreshResult ?? null,
         cooldownUntil: Object.fromEntries(cooling),
       };
     });

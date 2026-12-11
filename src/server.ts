@@ -11,7 +11,7 @@ import { browserHub } from "./google/browser.js";
 import { downloadImage } from "./flow/client.js";
 import { sniffImage, filenameFor } from "./image.js";
 import { assertPublicUrl } from "./net-guard.js";
-import { verifyCookies } from "./cookie-check.js";
+import { refreshFlowCookies } from "./cookie-check.js";
 import { logStore } from "./logs.js";
 
 const app = Fastify({ logger: { level: process.env.LOG_LEVEL || "info" }, bodyLimit: 30 * 1024 * 1024 });
@@ -68,6 +68,13 @@ function toResponse(images: Awaited<ReturnType<typeof generateImages>>, prompt: 
   return { created: Math.floor(Date.now() / 1000), data };
 }
 
+function actualResolution(images: Awaited<ReturnType<typeof generateImages>>): "1k" | "2k" | "mixed" | undefined {
+  const resolutions = new Set(images.map((image) => image.resolution));
+  if (resolutions.size === 1) return resolutions.values().next().value;
+  if (resolutions.size > 1) return "mixed";
+  return undefined;
+}
+
 app.post("/v1/images/generations", async (req, reply) => {
   const body = (req.body || {}) as any;
   const prompt = String(body.prompt || "").trim();
@@ -92,6 +99,7 @@ app.post("/v1/images/generations", async (req, reply) => {
       ok: true,
       model: modelName,
       aspect,
+      resolution: actualResolution(images),
       prompt: prompt,
       kind: "generate",
       account: images[0]?.account,
@@ -211,6 +219,7 @@ app.post("/v1/images/edits", async (req, reply) => {
       ok: true,
       model: editModel,
       aspect: editAspect,
+      resolution: actualResolution(out),
       prompt: prompt.trim(),
       kind: "edit",
       account: out[0]?.account,
@@ -275,6 +284,7 @@ app.post("/v1/chat/completions", async (req, reply) => {
       ok: true,
       model: chatModel,
       aspect: chatAspect,
+      resolution: actualResolution(images),
       prompt: prompt,
       kind: "chat",
       account: images[0]?.account,
@@ -385,10 +395,11 @@ app.post("/admin/api/accounts", async (req, reply) => {
   }
   if (!cookies.length) return reply.code(400).send({ error: { message: "cookie is empty" } });
 
-  const verified = await verifyCookies(cookies);
-  if (!verified) {
-    return reply.code(400).send({ error: { message: "Cookie 校验失败：Google 未返回登录态（缺 LSID 或已过期）" } });
+  const verification = await refreshFlowCookies(cookies);
+  if (!verification.ok) {
+    return reply.code(400).send({ error: { message: "Cookie 校验失败：" + verification.error } });
   }
+  cookies = verification.cookies;
 
   const existing = accountPool.all().find((a) => a.id === id);
   accountPool.addOrUpdate({
@@ -400,7 +411,7 @@ app.post("/admin/api/accounts", async (req, reply) => {
   // Drop any live context: it still holds the previous cookie jar.
   await browserHub.closeAccount(id);
   accountPool.save();
-  return { ok: true, verified, data: accountPool.snapshot().find((a) => a.id === id) };
+  return { ok: true, verified: true, data: accountPool.snapshot().find((a) => a.id === id) };
 });
 
 app.delete("/admin/api/accounts/:id", async (req) => {
@@ -474,6 +485,55 @@ async function main() {
       app.log.warn("failed to persist cookies: " + e.message);
     }
   }, 5 * 60_000).unref();
+
+  // Revisit Flow over HTTP while accounts are idle. The request refreshes
+  // rotating Google cookies without keeping one Chrome context open per account.
+  let refreshing = false;
+  setInterval(() => {
+    if (refreshing) return;
+    refreshing = true;
+    void (async () => {
+      for (const acc of accountPool.all()) {
+        if (acc.disabled) continue;
+        const lastRefresh = Number(acc.lastCookieRefreshAt || 0);
+        if (Date.now() - lastRefresh < config.cookieRefreshIntervalMs) continue;
+        if (!accountPool.beginCookieRefresh(acc.id)) continue;
+
+        try {
+          const result = await refreshFlowCookies(acc.cookies);
+          if (result.ok) {
+            accountPool.replaceCookies(acc.id, result.cookies);
+            accountPool.recordCookieRefresh(acc.id, "success");
+            accountPool.markAuthFailed(acc.id, false);
+            if (result.changed) {
+              await browserHub.updateCookies(acc.id, result.cookies).catch((error) => {
+                app.log.warn("failed to sync refreshed cookies to browser context for " + acc.id + ": " + error.message);
+              });
+              app.log.info("refreshed Flow cookies for account " + acc.id);
+            }
+          } else {
+            accountPool.recordCookieRefresh(acc.id, result.authRequired ? "auth_required" : "error");
+            if (result.authRequired) accountPool.markAuthFailed(acc.id, true);
+            app.log.warn("Flow cookie refresh failed for " + acc.id + ": " + result.error);
+          }
+        } catch (error: any) {
+          accountPool.recordCookieRefresh(acc.id, "error");
+          app.log.warn("Flow cookie refresh failed for " + acc.id + ": " + error.message);
+        } finally {
+          accountPool.endCookieRefresh(acc.id);
+        }
+
+        await new Promise((resolve) => setTimeout(resolve, 500 + Math.floor(Math.random() * 1000)));
+      }
+      try {
+        accountPool.save();
+      } catch (error: any) {
+        app.log.warn("failed to persist refreshed account cookies: " + error.message);
+      }
+    })().finally(() => {
+      refreshing = false;
+    });
+  }, 60_000).unref();
 
   await app.listen({ port: config.port, host: config.host });
   app.log.info("flowgoogle2api listening on " + config.host + ":" + config.port);

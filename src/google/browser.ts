@@ -100,16 +100,7 @@ export class BrowserHub {
       ? browser.contexts()[0] ?? (await browser.newContext({ locale: "zh-CN", viewport: { width: 1440, height: 900 } }))
       : await browser.newContext({ locale: "zh-CN", viewport: { width: 1440, height: 900 } });
     if (!config.chromeCdpUrl) {
-      const cookies = account.cookies
-        .filter((c) => c.name && c.value)
-        .map((c) => ({
-          name: c.name,
-          value: c.value,
-          domain: c.domain || ".google.com",
-          path: c.path || "/",
-          secure: true,
-          sameSite: "None" as const,
-        }));
+      const cookies = this.browserCookies(account.cookies);
       for (const c of cookies) await context.addCookies([c as any]).catch(() => {});
     }
     const slot: AccountSlot = { context, workers: [] };
@@ -419,7 +410,45 @@ export class BrowserHub {
     const cookies = await slot.context.cookies();
     return cookies
       .filter((c) => c.value && /google\.com$/.test(c.domain))
-      .map((c) => ({ name: c.name, value: c.value, domain: c.domain, path: c.path || "/" }));
+      .map((c) => ({
+        name: c.name,
+        value: c.value,
+        domain: c.domain,
+        path: c.path || "/",
+        ...(c.expires > 0 ? { expires: c.expires } : {}),
+        secure: c.secure,
+        httpOnly: c.httpOnly,
+        ...(c.sameSite === "Strict" || c.sameSite === "Lax" || c.sameSite === "None"
+          ? { sameSite: c.sameSite }
+          : {}),
+      }));
+  }
+
+  /** Keep an already-open account context in sync after an HTTP cookie refresh. */
+  async updateCookies(accountId: string, cookies: CookieRecord[]) {
+    if (config.chromeCdpUrl) return;
+    const slot = this.slots.get(accountId);
+    if (!slot) return;
+    await slot.context.clearCookies();
+    await slot.context.addCookies(this.browserCookies(cookies));
+    for (const worker of slot.workers) {
+      if (worker) worker.boot = undefined;
+    }
+  }
+
+  private browserCookies(cookies: CookieRecord[]) {
+    return cookies
+      .filter((cookie) => cookie.name && cookie.value)
+      .map((cookie) => ({
+        name: cookie.name,
+        value: cookie.value,
+        domain: cookie.domain || ".google.com",
+        path: cookie.path || "/",
+        secure: cookie.secure ?? true,
+        httpOnly: cookie.httpOnly ?? false,
+        sameSite: cookie.sameSite || ("None" as const),
+        ...(cookie.expires && cookie.expires > 0 ? { expires: cookie.expires } : {}),
+      }));
   }
 
   async closeAccount(accountId: string) {

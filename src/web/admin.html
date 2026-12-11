@@ -213,9 +213,9 @@
       <table>
         <thead><tr>
           <th style="width:40px"><input type="checkbox" id="logAllCheck" aria-label="全选"></th>
-          <th>时间</th><th>耗时</th><th>状态</th><th>模型 / 比例</th><th>提示词</th><th></th>
+          <th>时间</th><th>耗时</th><th>状态</th><th>模型 / 比例</th><th>分辨率</th><th>提示词</th><th></th>
         </tr></thead>
-        <tbody id="logRows"><tr><td colspan="7" class="empty">加载中…</td></tr></tbody>
+        <tbody id="logRows"><tr><td colspan="8" class="empty">加载中…</td></tr></tbody>
       </table>
     </div>
     <div class="pager">
@@ -517,19 +517,23 @@ function humansize(n) {
   return (n / 1024 / 1024).toFixed(2) + " MB";
 }
 
+function resolutionLabel(value) {
+  return ({ "1k": "1K", "2k": "2K", mixed: "混合" })[value] || "—";
+}
+
 function loadLogs(page) {
   api("/admin/api/logs?page=" + (page || 1) + "&size=" + logs.size).then(function (res) {
     logs.page = res.page; logs.pages = res.pages; logs.total = res.total; logs.items = res.items || [];
     logs.selected = {};
     renderLogs();
   }).catch(function (e) {
-    if (e.message !== "unauthorized") $("logRows").innerHTML = '<tr><td colspan="7" class="empty err">' + esc(e.message) + '</td></tr>';
+    if (e.message !== "unauthorized") $("logRows").innerHTML = '<tr><td colspan="8" class="empty err">' + esc(e.message) + '</td></tr>';
   });
 }
 
 function renderLogs() {
   if (!logs.items.length) {
-    $("logRows").innerHTML = '<tr><td colspan="7" class="empty">还没有日志</td></tr>';
+    $("logRows").innerHTML = '<tr><td colspan="8" class="empty">还没有日志</td></tr>';
   } else {
     var html = "";
     logs.items.forEach(function (l) {
@@ -539,6 +543,7 @@ function renderLogs() {
         + '<td class="num">' + (l.ms / 1000).toFixed(1) + 's</td>'
         + '<td><span class="status"><span class="dot ' + (l.ok ? "ok" : "bad") + '"></span>' + (l.ok ? "成功" : "失败") + '</span></td>'
         + '<td class="mono" style="font-size:12px">' + esc(l.model) + '<span class="muted"> · ' + esc(l.aspect) + '</span></td>'
+        + '<td class="mono">' + resolutionLabel(l.resolution) + '</td>'
         + '<td><div class="clip" title="' + esc(l.prompt) + '">' + esc(l.prompt) + '</div></td>'
         + '<td><div class="actions">'
         + '<button class="text-btn" data-detail="' + esc(l.id) + '">查看详情</button>'
@@ -602,6 +607,7 @@ function showLogDetail(id) {
     + '<dt>状态</dt><dd>' + (l.ok ? '<span class="ok-text">成功</span>' : '<span class="bad-text">失败</span>') + '</dd>'
     + '<dt>模型</dt><dd class="mono">' + esc(l.model) + '</dd>'
     + '<dt>比例</dt><dd class="mono">' + esc(l.aspect) + '</dd>'
+    + '<dt>分辨率</dt><dd class="mono">' + resolutionLabel(l.resolution) + '</dd>'
     + '<dt>账号</dt><dd class="mono">' + esc(l.account || "—") + '</dd>'
     + '<dt>格式</dt><dd class="mono">' + esc(l.format || "—") + '</dd>'
     + '<dt>大小</dt><dd class="num">' + humansize(l.bytes) + '</dd>'

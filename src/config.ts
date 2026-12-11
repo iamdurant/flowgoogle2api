@@ -1,3 +1,5 @@
+const cookieRefreshIntervalMs = Number(process.env.COOKIE_REFRESH_INTERVAL_MS || 30 * 60_000);
+
 export const config = {
   port: Number(process.env.PORT || 3000),
   host: process.env.HOST || "0.0.0.0",
@@ -12,6 +14,7 @@ export const config = {
   default2k: (process.env.DEFAULT_2K || "true") !== "false",
   imageDir: process.env.IMAGE_DIR || "data/images",
   imageTtlMs: Number(process.env.IMAGE_TTL_MS || 3600_000),
+  cookieRefreshIntervalMs: Math.max(60_000, Number.isFinite(cookieRefreshIntervalMs) ? cookieRefreshIntervalMs : 30 * 60_000),
   chromeHeadless: (process.env.CHROME_HEADLESS || "true") !== "false",
   chromeCdpUrl: process.env.CHROME_CDP_URL || "",
   generateTimeoutMs: Number(process.env.GENERATE_TIMEOUT_MS || 180_000),

@@ -11,6 +11,7 @@ export const gate = new Semaphore(config.maxConcurrency);
 export type GeneratedImage = {
   buffer: Buffer;
   contentType: string;
+  resolution: "1k" | "2k";
   width?: number;
   height?: number;
   mediaId?: string | null;
@@ -176,7 +177,7 @@ async function runOnAccount(acc: Account, workerIndex: number, model: ModelDef, 
 
         const t2 = await session.mint("IMAGE_GENERATION");
         const buffer = await client.upscale2k(projectId, mediaId, t2);
-        out.push({ buffer, contentType: "image/jpeg", mediaId, account: acc.id });
+        out.push({ buffer, contentType: "image/jpeg", resolution: "2k", mediaId, account: acc.id });
         discard.push(mediaId);
       }
       return out;
@@ -197,6 +198,7 @@ async function runOnAccount(acc: Account, workerIndex: number, model: ModelDef, 
 
       let buffer: Buffer | null = null;
       let contentType = "image/png";
+      let resolution: "1k" | "2k" = "1k";
       if (gen.url) {
         const dl = await downloadImage(gen.url);
         buffer = dl.data;
@@ -214,6 +216,7 @@ async function runOnAccount(acc: Account, workerIndex: number, model: ModelDef, 
             const hi = await client.upscale2k(projectId, gen.mediaId, t2);
             buffer = hi;
             contentType = "image/jpeg";
+            resolution = "2k";
             break;
           } catch (e: any) {
             console.error("2k upscale failed (attempt " + (attempt + 1) + "): " + String(e?.message || e).slice(0, 200));
@@ -223,7 +226,7 @@ async function runOnAccount(acc: Account, workerIndex: number, model: ModelDef, 
       }
 
       if (!buffer) throw new Error("generation returned no image");
-      out.push({ buffer, contentType, width: gen.width, height: gen.height, mediaId: gen.mediaId, account: acc.id });
+      out.push({ buffer, contentType, resolution, width: gen.width, height: gen.height, mediaId: gen.mediaId, account: acc.id });
       if (gen.mediaId) discard.push(gen.mediaId);
     }
     return out;
