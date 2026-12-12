@@ -5,18 +5,19 @@ import { config } from "./config.js";
 import { accountPool, parseCookieHeader, type CookieRecord } from "./accounts.js";
 import { generateImages, gate } from "./generate.js";
 import { MODELS, aspectFromSize } from "./models.js";
-import { saveImage, getImage, publicUrl, sweeper, sweepDisk } from "./store.js";
+import { getImage, sweeper, sweepDisk } from "./store.js";
+import { hostedUrls, imageResponse } from "./image-response.js";
 import { Session } from "./google/session.js";
 import { browserHub } from "./google/browser.js";
-import { downloadImage } from "./flow/client.js";
-import { sniffImage, filenameFor } from "./image.js";
-import { assertPublicUrl } from "./net-guard.js";
+import { MAX_INPUT_BYTES, readEdit } from "./edit-images.js";
+import { Semaphore } from "./semaphore.js";
 import { refreshFlowCookies } from "./cookie-check.js";
 import { logStore } from "./logs.js";
 
 const app = Fastify({ logger: { level: process.env.LOG_LEVEL || "info" }, bodyLimit: 30 * 1024 * 1024 });
+const editGate = new Semaphore(config.maxEditConcurrency);
 
-await app.register(multipart, { limits: { fileSize: 25 * 1024 * 1024, files: 8 } });
+await app.register(multipart, { limits: { fileSize: MAX_INPUT_BYTES + 1, files: 4, fields: 32 } });
 
 function auth(req: any) {
   if (!config.authKey) return;
@@ -45,6 +46,7 @@ app.get("/health", async () => ({
   workersPerAccount: config.workersPerAccount,
   maxConcurrency: config.maxConcurrency,
   gate: gate.stats(),
+  editGate: editGate.stats(),
 }));
 
 app.get("/v1/models", async () => ({
@@ -54,18 +56,6 @@ app.get("/v1/models", async () => ({
 
 function aspectOf(size?: string, aspect?: string): string {
   return aspectFromSize(size, aspect || (config.defaultAspect !== "16:9" ? config.defaultAspect : undefined));
-}
-
-function toResponse(images: Awaited<ReturnType<typeof generateImages>>, prompt: string, format: string) {
-  const data = images.map((img) => {
-    if (format === "b64_json") {
-      return { b64_json: img.buffer.toString("base64"), revised_prompt: prompt };
-    }
-    const saved = saveImage(img.buffer, img.contentType);
-    const ext = saved.file.split(".").pop()!;
-    return { url: publicUrl(saved.id, ext), revised_prompt: prompt };
-  });
-  return { created: Math.floor(Date.now() / 1000), data };
 }
 
 function actualResolution(images: Awaited<ReturnType<typeof generateImages>>): "1k" | "2k" | "mixed" | undefined {
@@ -94,6 +84,7 @@ app.post("/v1/images/generations", async (req, reply) => {
       aspect,
       upscale2k: body.quality === "2k" ? true : body.quality === "1k" ? false : config.default2k,
     });
+    const result = await imageResponse(images, prompt, format);
     logStore.add({
       at: started,
       ms: Date.now() - started,
@@ -108,7 +99,7 @@ app.post("/v1/images/generations", async (req, reply) => {
       format,
       bytes: images.reduce((sum, img) => sum + img.buffer.length, 0),
     });
-    return toResponse(images, prompt, format);
+    return reply.type("application/json; charset=utf-8").send(result);
   } catch (e: any) {
     logStore.add({
       at: started,
@@ -136,68 +127,32 @@ app.post("/v1/images/generations", async (req, reply) => {
   }
 });
 
-app.post("/v1/images/edits", async (req, reply) => {
-  const body = (req.body || {}) as any;
-  const images: { data: Buffer; mime: string; filename: string }[] = [];
-  let totalBytes = 0;
-  let prompt = "";
-  let model: string | undefined;
-  let n = 1;
-  let size: string | undefined;
-  let aspect: string | undefined;
-  let format = "url";
-
-  const isMultipart = String(req.headers["content-type"] || "").includes("multipart/form-data");
-  if (isMultipart) {
+// Acquire before Fastify decodes JSON or consumes uploaded files. The normal
+// generation gate is too late to bound memory for queued edit requests.
+app.post("/v1/images/edits", {
+  onRequest: async (req, reply) => {
     try {
-      for await (const part of (req as any).parts()) {
-      if (part.type === "file") {
-        if (images.length >= 4) throw new Error("too many input images (max 4)");
-        const buf = await part.toBuffer();
-        totalBytes += buf.length;
-        if (totalBytes > 20 * 1024 * 1024) throw new Error("input images exceed 20MB");
-        const sniffed = sniffImage(buf, part.mimetype || "");
-        images.push({ data: buf, mime: sniffed.mime, filename: filenameFor(part.filename, sniffed.ext) });
-      } else {
-        const v = String(part.value ?? "");
-        if (part.fieldname === "prompt") prompt = v;
-        else if (part.fieldname === "model") model = v;
-        else if (part.fieldname === "n") n = Number(v) || 1;
-        else if (part.fieldname === "size") size = v;
-        else if (part.fieldname === "aspect_ratio") aspect = v;
-        else if (part.fieldname === "response_format") format = v;
-        }
+      const release = await editGate.acquire(config.queueTimeoutMs);
+      if (reply.raw.destroyed) {
+        release();
+        return reply;
       }
-    } catch (e: any) {
-      return reply.code(400).send({ error: { message: String(e?.message || e).slice(0, 200), type: "invalid_request_error" } });
+      reply.raw.once("close", release);
+    } catch {
+      return reply.code(429).send({ error: { message: "server busy: edit limit reached", type: "rate_limit_error" } });
     }
-  } else {
-    prompt = String(body.prompt || "");
-    model = body.model;
-    n = Number(body.n || 1);
-    size = body.size;
-    aspect = body.aspect_ratio;
-    format = body.response_format || "url";
-    const list: any[] = Array.isArray(body.images) ? body.images : body.image_url ? [{ image_url: body.image_url }] : [];
-    for (const item of list) {
-      const url = typeof item === "string" ? item : item?.image_url || item?.url;
-      if (!url) continue;
-      if (String(url).startsWith("data:")) {
-        const m = String(url).match(/^data:([^;]+);base64,(.*)$/);
-        if (m) {
-          const buf = Buffer.from(m[2], "base64");
-          const sniffed = sniffImage(buf, m[1]);
-          images.push({ data: buf, mime: sniffed.mime, filename: filenameFor(undefined, sniffed.ext) });
-        }
-      } else {
-        await assertPublicUrl(String(url));
-        const dl = await downloadImage(String(url));
-        if (dl.data.length > 15 * 1024 * 1024) throw new Error("remote image exceeds 15MB");
-        const sniffed = sniffImage(dl.data, dl.contentType);
-        images.push({ data: dl.data, mime: sniffed.mime, filename: filenameFor(undefined, sniffed.ext) });
-      }
-    }
+  },
+}, async (req, reply) => {
+  let edit;
+  try {
+    edit = await readEdit(req);
+  } catch (e: any) {
+    return reply.code(400).send({ error: { message: String(e?.message || e).slice(0, 200), type: "invalid_request_error" } });
   }
+  const { images, fields } = edit;
+  const { model, size, aspect_ratio: aspect, response_format: format } = fields;
+  const prompt = String(fields.prompt || "");
+  const n = Number(fields.n) || 1;
 
   if (!images.length) return reply.code(400).send({ error: { message: "image is required", type: "invalid_request_error" } });
   if (!prompt.trim()) return reply.code(400).send({ error: { message: "prompt is required", type: "invalid_request_error" } });
@@ -216,6 +171,7 @@ app.post("/v1/images/edits", async (req, reply) => {
       upscale2k: config.default2k,
       images,
     });
+    const result = await imageResponse(out, prompt, editFormat);
     logStore.add({
       at: started,
       ms: Date.now() - started,
@@ -230,7 +186,7 @@ app.post("/v1/images/edits", async (req, reply) => {
       format: editFormat,
       bytes: out.reduce((sum, img) => sum + img.buffer.length, 0),
     });
-    return toResponse(out, prompt, editFormat);
+    return reply.type("application/json; charset=utf-8").send(result);
   } catch (e: any) {
     logStore.add({
       at: started,
@@ -284,6 +240,7 @@ app.post("/v1/chat/completions", async (req, reply) => {
       aspect: chatAspect,
       upscale2k: config.default2k,
     });
+    const urls = await hostedUrls(images);
     logStore.add({
       at: started,
       ms: Date.now() - started,
@@ -297,11 +254,6 @@ app.post("/v1/chat/completions", async (req, reply) => {
       account: images[0]?.account,
       format: "url",
       bytes: images.reduce((sum, img) => sum + img.buffer.length, 0),
-    });
-    const urls = images.map((img) => {
-      const saved = saveImage(img.buffer, img.contentType);
-      const ext = saved.file.split(".").pop()!;
-      return publicUrl(saved.id, ext);
     });
     const content = urls.map((u) => "![image](" + u + ")").join("\n");
     const created = Math.floor(Date.now() / 1000);
@@ -386,7 +338,7 @@ app.get("/v1/accounts", async () => ({ data: accountPool.snapshot() }));
 const adminFile = new URL("./web/admin.html", import.meta.url);
 
 // Read per request so the page can be updated without restarting the service.
-app.get("/admin", async (req, reply) => reply.type("text/html; charset=utf-8").send(fs.readFileSync(adminFile, "utf8")));
+app.get("/admin", async (req, reply) => reply.type("text/html; charset=utf-8").send(fs.createReadStream(adminFile)));
 
 app.get("/admin/api/accounts", async () => ({ data: accountPool.snapshot() }));
 
@@ -499,17 +451,21 @@ async function main() {
   if (!accountPool.count()) {
     app.log.warn("no accounts loaded; add one via the /admin page");
   }
-  sweepDisk();
+  void sweepDisk().catch((err) => app.log.warn({ err }, "image cleanup failed"));
   sweeper();
 
   // Warm one account up in the background: opens its browser page, creates the
   // throwaway project that hosts reCAPTCHA, and pre-mints a token.
   const first = accountPool.all()[0];
-  if (first) {
+  if (first && config.chromePrewarm) {
     new Session(first)
       .mint("IMAGE_GENERATION")
       .then(() => app.log.info("upstream session ready for " + first.id))
       .catch((e) => app.log.error("upstream warmup failed: " + e.message));
+  }
+
+  if (config.tabIdleMs && !config.chromeCdpUrl) {
+    setInterval(() => void browserHub.closeIdleTabs(), 60_000).unref();
   }
 
   // Google rotates __Secure-1PSIDTS inside the browser; write the refreshed jar
@@ -584,6 +540,7 @@ for (const sig of ["SIGINT", "SIGTERM"] as const) {
     try {
       accountPool.save();
       accountPool.saveStats();
+      await logStore.flush();
       if (config.chromeCdpUrl) await browserHub.closeBotTabs();
       else await browserHub.close();
     } catch {}

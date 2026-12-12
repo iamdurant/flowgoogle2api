@@ -1,5 +1,13 @@
 # Single container: the service launches one headless Chrome and gives every
 # account its own browser context, so no X server / VNC / sidecar is needed.
+FROM node:22-bookworm-slim AS build
+WORKDIR /app
+COPY package.json package-lock.json ./
+RUN npm ci
+COPY src ./src
+COPY tsconfig.json ./
+RUN npm run build && npm prune --omit=dev
+
 FROM node:22-bookworm-slim
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -13,11 +21,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
-COPY package.json package-lock.json ./
-RUN npm ci --omit=dev || npm install --omit=dev
-COPY src ./src
-COPY tsconfig.json ./
+COPY package.json ./
+COPY --from=build /app/node_modules ./node_modules
+COPY --from=build /app/dist ./dist
 ENV NODE_ENV=production
 ENV CHROME_HEADLESS=true
 EXPOSE 3000
-CMD ["npx", "tsx", "src/server.ts"]
+CMD ["node", "dist/server.js"]

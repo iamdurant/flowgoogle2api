@@ -6,7 +6,9 @@
   "description": "OpenAI-compatible image API proxy for flow.google.com",
   "scripts": {
     "dev": "tsx watch src/server.ts",
-    "start": "tsx src/server.ts",
+    "start": "node --import tsx src/server.ts",
+    "build": "tsc && node -e \"require('node:fs').cpSync('src/web', 'dist/web', {recursive: true})\"",
+    "test": "node --import tsx --test test/*.test.ts",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {

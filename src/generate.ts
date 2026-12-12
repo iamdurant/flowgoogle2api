@@ -199,18 +199,13 @@ async function runOnAccount(acc: Account, workerIndex: number, model: ModelDef, 
       let buffer: Buffer | null = null;
       let contentType = "image/png";
       let resolution: "1k" | "2k" = "1k";
-      if (gen.url) {
-        const dl = await downloadImage(gen.url);
-        buffer = dl.data;
-        contentType = dl.contentType.startsWith("image/") ? dl.contentType : "image/png";
-      }
 
       if (opts.upscale2k && gen.mediaId) {
         // The 2K pass is a second upstream call and is the first RPC Google's
         // risk control rejects under load. Space it from the generation call
         // instead of firing back to back; retry once, then keep the 1K image.
         await new Promise((r) => setTimeout(r, 800 + Math.floor(Math.random() * 400)));
-        for (let attempt = 0; attempt < 2 && buffer; attempt++) {
+        for (let attempt = 0; attempt < 2; attempt++) {
           try {
             const t2 = await session.mint("IMAGE_GENERATION");
             const hi = await client.upscale2k(projectId, gen.mediaId, t2);
@@ -220,11 +215,18 @@ async function runOnAccount(acc: Account, workerIndex: number, model: ModelDef, 
             break;
           } catch (e: any) {
             console.error("2k upscale failed (attempt " + (attempt + 1) + "): " + String(e?.message || e).slice(0, 200));
-            await new Promise((r) => setTimeout(r, 2000));
+            if (attempt === 0) await new Promise((r) => setTimeout(r, 2000));
           }
         }
       }
 
+      // The 2K response already contains the image. Download the original only
+      // for explicit 1K requests or if the upscale did not produce a result.
+      if (!buffer && gen.url) {
+        const dl = await downloadImage(gen.url);
+        buffer = dl.data;
+        contentType = dl.contentType.startsWith("image/") ? dl.contentType : "image/png";
+      }
       if (!buffer) throw new Error("generation returned no image");
       out.push({ buffer, contentType, resolution, width: gen.width, height: gen.height, mediaId: gen.mediaId, account: acc.id });
       if (gen.mediaId) discard.push(gen.mediaId);

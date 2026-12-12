@@ -54,6 +54,8 @@ export FLOW_PROXY="http://proxy-host:proxy-port"
 npm start
 ```
 
+生产环境可用 `npm run build` 后执行 `node dist/server.js`，不需要运行时转译。Docker 镜像默认使用此方式。`npm test` 运行本地回归测试，不使用真实账号。
+
 Node/Undici 不会自动沿用桌面 Chrome 的系统代理；本地启动时要在 shell 中设置 `FLOW_PROXY`。Docker 部署也要让容器能访问该代理地址。
 
 ## 导入账号
@@ -88,7 +90,7 @@ curl http://127.0.0.1:3000/v1/images/generations \
 
 ### POST /v1/images/edits
 
-multipart：`image`（可重复，最多 4 张）+ `prompt` + 上表其余字段。也接受 JSON：`images` 里放 data URL，或 `{"image_url":"https://..."}`（仅公网 http(s)，单张 ≤ 15MB）。
+multipart：`image`（可重复）+ `prompt` + 上表其余字段。也接受 JSON：`images` 里放 data URL，或 `{"image_url":"https://..."}`（仅公网 http(s)，远程单张 ≤ 15 MiB）。两种格式都最多 4 张，解码后合计 ≤ 20 MiB。
 
 ### POST /v1/chat/completions
 
@@ -96,7 +98,7 @@ multipart：`image`（可重复，最多 4 张）+ `prompt` + 上表其余字段
 
 ### 其他
 
-- `GET /health`：账号数、每账号 worker 数、全局闸门状态
+- `GET /health`：账号数、每账号 worker 数、生成队列 `gate` 与编辑入口队列 `editGate` 的并发和等待数量
 - `GET /v1/accounts`：账号池快照
 - `GET /images/:name`：托管图片
 
@@ -106,6 +108,7 @@ multipart：`image`（可重复，最多 4 张）+ `prompt` + 上表其余字段
 |---|---|---|
 | `WORKERS_PER_ACCOUNT` | 4 | 每账号 worker 标签页数，也是单账号并发上限 |
 | `MAX_CONCURRENCY` | 128 | 全局同时在跑的上游请求数，超出排队 |
+| `MAX_EDIT_CONCURRENCY` | 4 | 读取请求体前限制并发编辑数，直到响应结束才释放；大图较多时可降到 1–2 |
 | `QUEUE_TIMEOUT_MS` | 120000 | 排队超时后返回 429 |
 
 **账号调度**：优先选择当前在途请求最少的可用账号；负载相同时按账号列表轮询，因此串行请求也会依次轮换账号。
@@ -133,7 +136,7 @@ multipart：`image`（可重复，最多 4 张）+ `prompt` + 上表其余字段
 |---|---|
 | `accounts.json` | 账号与 cookie |
 | `stats.json` | 成功/失败计数，重启保留 |
-| `logs.jsonl` | 请求日志，最多 5000 条 |
+| `logs.jsonl` | 请求日志，内存和管理台仅保留最近 5000 条有效记录；磁盘文件追加写入 |
 | `images/` | 托管图片，默认 1 小时 TTL |
 
 ## 配置
@@ -150,6 +153,8 @@ multipart：`image`（可重复，最多 4 张）+ `prompt` + 上表其余字段
 | `GENERATE_TIMEOUT_MS` | 180000 | 单张生成的超时，排队时间不计入 |
 | `IMAGE_TTL_MS` | 3600000 | 托管图片保留时长 |
 | `CHROME_HEADLESS` | true | 设为 false 可看到浏览器 |
+| `CHROME_PREWARM` | false | 默认按需启动，首个请求包含启动耗时；设为 true 恢复启动预热 |
+| `TAB_IDLE_MS` | 600000 | 每分钟检查，回收超过此空闲时间的本地标签页，保留浏览器和上下文。0 禁用；外接 Chrome 不回收 |
 | `CHROME_CDP_URL` | 空 | 复用已运行的 Chrome；生产环境留空，服务自动拉起 |
 | `ACCOUNTS_FILE` / `STATS_FILE` / `LOGS_FILE` | `data/...` | 数据文件路径 |
 
@@ -165,7 +170,7 @@ docker compose up -d --build
 - 容器内自带 Chrome，`shm_size: 512mb`，以 `--no-sandbox` 运行
 - 内存参考：Chrome 主进程 + Node 约 0.4GB，每个 flow 标签页 90–120MB。单账号 3 worker 约 0.6GB；24 并发（8 账号 × 3 tab）建议 8GB
 - 低内存机器不要在上面构建镜像（解压 Chrome 层容易 OOM）：本地 `docker build -t flowgoogle2api .`，再 `docker save | ssh host 'docker load'`
-- 图片落盘 `data/images` 并按 TTL 清理；高吞吐场景可把该目录挂到 tmpfs
+- 图片异步落盘 `data/images` 并按 TTL 清理；内存受限时不要将该目录挂到 tmpfs。`b64_json` 分块发送，客户端仍按普通 JSON 解析。
 
 ## 排障
 

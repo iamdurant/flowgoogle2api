@@ -21,27 +21,53 @@ export type LogEntry = {
 
 const MAX_ENTRIES = 5000;
 
+// Read from the end so startup cost depends on the visible history, not the
+// age of the service. Reassemble bytes before decoding split UTF-8 characters.
+function readTail(fd: number) {
+  const items: LogEntry[] = [];
+  const fragments: Buffer[] = [];
+  let position = fs.fstatSync(fd).size;
+  while (position > 0 && items.length < MAX_ENTRIES) {
+    const block = Buffer.allocUnsafe(Math.min(128 * 1024, position));
+    position -= block.length;
+    if (fs.readSync(fd, block, 0, block.length, position) !== block.length) break;
+    let end = block.length;
+    while (end > 0 && items.length < MAX_ENTRIES) {
+      const newline = block.lastIndexOf(10, end - 1);
+      const part = block.subarray(newline + 1, end);
+      if (newline < 0 && position > 0) {
+        fragments.push(part);
+        break;
+      }
+      end = newline;
+      const line = fragments.length ? Buffer.concat([part, ...fragments.reverse()]) : part;
+      fragments.length = 0;
+      if (!line.length) continue;
+      try {
+        const item = JSON.parse(line.toString());
+        if (item) items.push(item);
+      } catch { /* skip malformed or partially written records */ }
+    }
+  }
+  return items.reverse();
+}
+
 class LogStore {
   private items: LogEntry[] = [];
   private seq = 0;
+  private writes = Promise.resolve();
 
   load() {
     const file = path.resolve(config.logsFile);
-    if (!fs.existsSync(file)) return;
     try {
-      const lines = fs.readFileSync(file, "utf8").split("\n").filter(Boolean);
-      this.items = lines
-        .map((line) => {
-          try {
-            return JSON.parse(line) as LogEntry;
-          } catch {
-            return null;
-          }
-        })
-        .filter((x): x is LogEntry => Boolean(x))
-        .slice(-MAX_ENTRIES);
+      const fd = fs.openSync(file, "r");
+      try {
+        this.items = readTail(fd);
+      } finally {
+        fs.closeSync(fd);
+      }
       const last = this.items[this.items.length - 1];
-      if (last) this.seq = Number(String(last.id).split("-")[1]) || 0;
+      if (last) this.seq = parseInt(String(last.id).split("-")[1], 36) || 0;
     } catch {
       /* a broken log file must not stop the service */
     }
@@ -51,13 +77,7 @@ class LogStore {
     const item: LogEntry = { id: Date.now().toString(36) + "-" + (++this.seq).toString(36), ...entry };
     this.items.push(item);
     if (this.items.length > MAX_ENTRIES) this.items.splice(0, this.items.length - MAX_ENTRIES);
-    try {
-      const file = path.resolve(config.logsFile);
-      fs.mkdirSync(path.dirname(file), { recursive: true });
-      fs.appendFile(file, JSON.stringify(item) + "\n", () => {});
-    } catch {
-      /* logging must never break a request */
-    }
+    this.enqueue((file) => fs.promises.appendFile(file, JSON.stringify(item) + "\n"));
     return item;
   }
 
@@ -86,13 +106,27 @@ class LogStore {
   }
 
   private rewrite() {
-    try {
-      const file = path.resolve(config.logsFile);
-      fs.mkdirSync(path.dirname(file), { recursive: true });
-      fs.writeFileSync(file, this.items.map((i) => JSON.stringify(i)).join("\n") + (this.items.length ? "\n" : ""));
-    } catch {
-      /* ignore */
-    }
+    const snapshot = this.items.slice();
+    this.enqueue(async (file) => {
+      const tmp = file + ".tmp";
+      function* lines() {
+        for (const item of snapshot) yield JSON.stringify(item) + "\n";
+      }
+      await fs.promises.writeFile(tmp, lines());
+      await fs.promises.rename(tmp, file);
+    });
+  }
+
+  private enqueue(write: (file: string) => Promise<void>) {
+    const file = path.resolve(config.logsFile);
+    this.writes = this.writes.then(async () => {
+      await fs.promises.mkdir(path.dirname(file), { recursive: true });
+      await write(file);
+    }).catch(() => { /* logging must never break a request */ });
+  }
+
+  flush() {
+    return this.writes;
   }
 }
 

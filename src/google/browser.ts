@@ -1,4 +1,4 @@
-import { chromium, type Browser, type BrowserContext, type Page } from "playwright-core";
+import type { Browser, BrowserContext, Page } from "playwright-core";
 import { config } from "../config.js";
 import { accountPool, type Account, type CookieRecord } from "../accounts.js";
 
@@ -6,7 +6,8 @@ export type BootInfo = { at: string; sid: string; bl: string; fetchedAt: number 
 
 type Worker = {
   page: Page;
-  queue: Promise<unknown>;
+  queue: Promise<void>;
+  pending: number;
   boot?: BootInfo;
   workerProject?: string;
   lastUsed: number;
@@ -24,6 +25,7 @@ type AccountSlot = {
  */
 export class BrowserHub {
   private browser?: Browser;
+  private launching?: Promise<Browser>;
   private slots = new Map<string, AccountSlot>();
   private opening = new Map<string, Promise<AccountSlot>>();
   private openingWorkers = new Map<string, Promise<Worker>>();
@@ -43,6 +45,12 @@ export class BrowserHub {
 
   private async launch() {
     if (this.browser && this.browser.isConnected()) return this.browser;
+    // Different accounts can reach their first launch in the same turn.
+    return this.launching ??= this.startBrowser().finally(() => { this.launching = undefined; });
+  }
+
+  private async startBrowser() {
+    const { chromium } = await import("playwright-core");
     if (config.chromeCdpUrl) {
       try {
         this.browser = await chromium.connectOverCDP(config.chromeCdpUrl);
@@ -120,10 +128,20 @@ export class BrowserHub {
     }
   }
 
-  private async workersFor(account: Account): Promise<Worker[]> {
-    let slot = this.slots.get(account.id);
-    if (!slot) slot = await this.open(account);
-    return slot.workers;
+  async closeIdleTabs(now = Date.now()) {
+    if (!config.tabIdleMs || config.chromeCdpUrl) return;
+    const closing: Promise<void>[] = [];
+    for (const [id, slot] of this.slots) {
+      // A request may be between page operations, e.g. waiting for a download.
+      if (accountPool.inflightOf(id)) continue;
+      slot.workers.forEach((worker, index) => {
+        if (worker.pending || now - worker.lastUsed < config.tabIdleMs) return;
+        delete slot.workers[index];
+        accountPool.markRampCold(id, index);
+        closing.push(worker.page.close().catch(() => {}));
+      });
+    }
+    await Promise.all(closing);
   }
 
   /** Create (or reuse) the worker tab with the given index. */
@@ -155,16 +173,17 @@ export class BrowserHub {
     accountPool.markRampCold(account.id, index);
     await page.goto("https://flow.google.com/", { waitUntil: "domcontentloaded", timeout: 90_000 }).catch(() => {});
     await page.evaluate("(() => { sessionStorage.setItem('flowbot', '1'); })()").catch(() => {});
-    const worker: Worker = { page, queue: Promise.resolve(), lastUsed: Date.now() };
+    const worker: Worker = { page, queue: Promise.resolve(), pending: 0, lastUsed: Date.now() };
     slot.workers[index] = worker;
     return worker;
   }
 
   private async run<T>(account: Account, index: number, fn: (w: Worker) => Promise<T>): Promise<T> {
     const worker = await this.worker(account, index);
+    worker.pending++;
     const p = worker.queue.then(() => fn(worker));
-    worker.queue = p.catch(() => {});
-    worker.lastUsed = Date.now();
+    // Retain only completion, not the last (potentially multi-MB) result.
+    worker.queue = p.then(() => {}, () => {});
     try {
       return await p;
     } catch (e) {
@@ -172,6 +191,9 @@ export class BrowserHub {
       // The tab is scrap: drop it so the next request opens a fresh one.
       if (/UNUSUAL_ACTIVITY/.test(String((e as Error)?.message || e))) this.retire(account, index, worker);
       throw e;
+    } finally {
+      worker.pending--;
+      worker.lastUsed = Date.now();
     }
   }
 
@@ -187,6 +209,7 @@ export class BrowserHub {
   async closeBotTabs() {
     if (!config.chromeCdpUrl) return;
     try {
+      const { chromium } = await import("playwright-core");
       const browser = await chromium.connectOverCDP(config.chromeCdpUrl);
       for (const ctx of browser.contexts()) {
         for (const page of ctx.pages()) {

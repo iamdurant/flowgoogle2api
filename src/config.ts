@@ -1,4 +1,6 @@
 const cookieRefreshIntervalMs = Number(process.env.COOKIE_REFRESH_INTERVAL_MS || 30 * 60_000);
+const tabIdleMs = Number(process.env.TAB_IDLE_MS || 10 * 60_000);
+const editConcurrency = Number(process.env.MAX_EDIT_CONCURRENCY || 4);
 
 export const config = {
   port: Number(process.env.PORT || 3000),
@@ -17,8 +19,11 @@ export const config = {
   cookieRefreshIntervalMs: Math.max(60_000, Number.isFinite(cookieRefreshIntervalMs) ? cookieRefreshIntervalMs : 30 * 60_000),
   chromeHeadless: (process.env.CHROME_HEADLESS || "true") !== "false",
   chromeCdpUrl: process.env.CHROME_CDP_URL || "",
+  chromePrewarm: process.env.CHROME_PREWARM === "true",
+  tabIdleMs: Number.isFinite(tabIdleMs) ? Math.max(0, tabIdleMs) : 10 * 60_000,
   generateTimeoutMs: Number(process.env.GENERATE_TIMEOUT_MS || 180_000),
   maxConcurrency: Number(process.env.MAX_CONCURRENCY || 128),
+  maxEditConcurrency: Number.isSafeInteger(editConcurrency) && editConcurrency > 0 ? editConcurrency : 4,
   queueTimeoutMs: Number(process.env.QUEUE_TIMEOUT_MS || 120_000),
   workersPerAccount: Number(process.env.WORKERS_PER_ACCOUNT || 4),
   agentMode: (process.env.AGENT_MODE || "false") === "true",

@@ -1,4 +1,6 @@
 import { randomUUID } from "node:crypto";
+import { ProxyAgent, request } from "undici";
+import { config } from "../config.js";
 import { Session } from "../google/session.js";
 import { ASPECT_ENUM, type ModelDef } from "../models.js";
 
@@ -203,7 +205,6 @@ export class FlowClient {
    */
   async agentGenerate(opts: { projectId: string; prompt: string; model: ModelDef; aspect: string }): Promise<string[]> {
     const { browserHub } = await import("../google/browser.js");
-    const { config } = await import("../config.js");
     const session = this.session as any;
     const token = await session.mint("CHAT_GENERATION");
     const id = await browserHub.agentRun(
@@ -230,7 +231,6 @@ export class FlowClient {
     mediaIds: string[];
   }): Promise<string[]> {
     const { browserHub } = await import("../google/browser.js");
-    const { config } = await import("../config.js");
     const session = this.session as any;
     const token = await session.mint("CHAT_GENERATION");
     const parts: unknown[] = [[opts.prompt.trim() + " " + opts.aspect], ...opts.mediaIds.map((id) => [id])];
@@ -284,22 +284,36 @@ export class FlowClient {
   }
 }
 
-export async function downloadImage(url: string): Promise<{ data: Buffer; contentType: string }> {
-  const { request } = await import("undici");
-  const { config } = await import("../config.js");
-  const mod = await import("undici");
-  const dispatcher = config.proxyUrl ? new mod.ProxyAgent(config.proxyUrl) : undefined;
+let imageAgent: ProxyAgent | undefined;
+
+export async function downloadImage(url: string, maxBytes = Infinity): Promise<{ data: Buffer; contentType: string }> {
+  const dispatcher = config.proxyUrl ? (imageAgent ??= new ProxyAgent(config.proxyUrl)) : undefined;
   const res = await request(url, {
     method: "GET",
     dispatcher,
     headersTimeout: 60_000,
     bodyTimeout: 120_000,
   });
-  if (res.statusCode !== 200) throw new Error("download failed: " + res.statusCode);
+  const length = Number(res.headers["content-length"]);
+  if (res.statusCode !== 200 || length > maxBytes) {
+    res.body.on("error", () => {}).destroy();
+    if (res.statusCode !== 200) throw new Error("download failed: " + res.statusCode);
+    throw new RangeError("remote image exceeds size limit");
+  }
+  // Do not reserve arbitrary amounts of memory based on an untrusted header.
+  const target = Number.isSafeInteger(length) && length > 0 && length <= 20 * 1024 * 1024
+    ? Buffer.allocUnsafe(length) : undefined;
   const chunks: Buffer[] = [];
-  for await (const chunk of res.body) chunks.push(chunk as Buffer);
+  let bytes = 0;
+  for await (const chunk of res.body) {
+    if (bytes + chunk.length > maxBytes) throw new RangeError("remote image exceeds size limit");
+    if (target) target.set(chunk, bytes);
+    else chunks.push(chunk);
+    bytes += chunk.length;
+  }
+  if (target && bytes !== target.length) throw new Error("incomplete image download");
   return {
-    data: Buffer.concat(chunks),
+    data: target ?? (chunks.length === 1 ? chunks[0] : Buffer.concat(chunks, bytes)),
     contentType: String(res.headers["content-type"] || "image/png"),
   };
 }
