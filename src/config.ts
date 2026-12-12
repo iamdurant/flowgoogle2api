@@ -1,6 +1,7 @@
 const cookieRefreshIntervalMs = Number(process.env.COOKIE_REFRESH_INTERVAL_MS || 30 * 60_000);
 const tabIdleMs = Number(process.env.TAB_IDLE_MS || 10 * 60_000);
 const editConcurrency = Number(process.env.MAX_EDIT_CONCURRENCY || 4);
+const queueSize = Number(process.env.MAX_QUEUE_SIZE || 128);
 
 export const config = {
   port: Number(process.env.PORT || 3000),
@@ -24,6 +25,7 @@ export const config = {
   generateTimeoutMs: Number(process.env.GENERATE_TIMEOUT_MS || 180_000),
   maxConcurrency: Number(process.env.MAX_CONCURRENCY || 128),
   maxEditConcurrency: Number.isSafeInteger(editConcurrency) && editConcurrency > 0 ? editConcurrency : 4,
+  maxQueueSize: Number.isSafeInteger(queueSize) && queueSize >= 0 ? queueSize : 128,
   queueTimeoutMs: Number(process.env.QUEUE_TIMEOUT_MS || 120_000),
   workersPerAccount: Number(process.env.WORKERS_PER_ACCOUNT || 4),
   agentMode: (process.env.AGENT_MODE || "false") === "true",

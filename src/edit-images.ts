@@ -6,7 +6,7 @@ import { assertPublicUrl } from "./net-guard.js";
 export const MAX_INPUT_BYTES = 20 * 1024 * 1024;
 const MAX_REMOTE_BYTES = 15 * 1024 * 1024;
 
-export async function readEdit(req: FastifyRequest) {
+export async function readEdit(req: FastifyRequest, signal?: AbortSignal) {
   const images: { data: Buffer; mime: string; filename: string }[] = [];
   let remaining = MAX_INPUT_BYTES;
   const fields: Record<string, any> = Object.create(null);
@@ -46,6 +46,7 @@ export async function readEdit(req: FastifyRequest) {
     Object.assign(fields, options);
     const list = Array.isArray(input) ? input : image_url ? [image_url] : [];
     for (const item of list) {
+      signal?.throwIfAborted();
       const url = typeof item === "string" ? item : item?.image_url || item?.url;
       if (!url) continue;
       checkCount();
@@ -57,7 +58,7 @@ export async function readEdit(req: FastifyRequest) {
         add(Buffer.from(encoded, "base64"), url.slice(5, comma));
       } else {
         await assertPublicUrl(url);
-        const dl = await downloadImage(url, Math.min(remaining, MAX_REMOTE_BYTES));
+        const dl = await downloadImage(url, Math.min(remaining, MAX_REMOTE_BYTES), signal);
         add(dl.data, dl.contentType);
       }
     }

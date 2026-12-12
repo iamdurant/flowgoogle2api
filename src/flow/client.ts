@@ -286,10 +286,11 @@ export class FlowClient {
 
 let imageAgent: ProxyAgent | undefined;
 
-export async function downloadImage(url: string, maxBytes = Infinity): Promise<{ data: Buffer; contentType: string }> {
+export async function downloadImage(url: string, maxBytes = Infinity, signal?: AbortSignal): Promise<{ data: Buffer; contentType: string }> {
   const dispatcher = config.proxyUrl ? (imageAgent ??= new ProxyAgent(config.proxyUrl)) : undefined;
   const res = await request(url, {
     method: "GET",
+    signal,
     dispatcher,
     headersTimeout: 60_000,
     bodyTimeout: 120_000,

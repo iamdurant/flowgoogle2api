@@ -6,7 +6,7 @@ import { config } from "./config.js";
 import { Semaphore } from "./semaphore.js";
 
 /** Global gate: one permit per upstream generation. */
-export const gate = new Semaphore(config.maxConcurrency);
+export const gate = new Semaphore(config.maxConcurrency, config.maxQueueSize);
 
 export type GeneratedImage = {
   buffer: Buffer;
@@ -20,6 +20,7 @@ export type GeneratedImage = {
 
 export type GenerateOptions = {
   prompt: string;
+  signal?: AbortSignal;
   modelName?: string;
   n?: number;
   aspect?: string;
@@ -253,8 +254,9 @@ export async function generateImages(opts: GenerateOptions): Promise<GeneratedIm
     throw (results.find((r) => r.status === "rejected") as PromiseRejectedResult).reason;
   }
 
-  const release = await gate.acquire(config.queueTimeoutMs);
+  const release = await gate.acquire(config.queueTimeoutMs, opts.signal);
   try {
+    opts.signal?.throwIfAborted();
     return await runOnce(opts);
   } finally {
     release();

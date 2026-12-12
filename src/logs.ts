@@ -20,6 +20,14 @@ export type LogEntry = {
 };
 
 const MAX_ENTRIES = 5000;
+const BATCH_SIZE = 256;
+const BATCH_CHARS = 128 * 1024;
+
+// A short trim()/slice() can otherwise pin the entire request or error string
+// for the lifetime of a log entry. Preserve even unpaired UTF-16 code units.
+function detached(text: string) {
+  return Buffer.from(text, "utf16le").toString("utf16le");
+}
 
 // Read from the end so startup cost depends on the visible history, not the
 // age of the service. Reassemble bytes before decoding split UTF-8 characters.
@@ -52,16 +60,22 @@ function readTail(fd: number) {
   return items.reverse();
 }
 
-class LogStore {
+export class LogStore {
   private items: LogEntry[] = [];
   private seq = 0;
   private writes = Promise.resolve();
+  private pending?: { items: LogEntry[]; chars: number };
+  private needsNewline = false;
 
   load() {
     const file = path.resolve(config.logsFile);
     try {
       const fd = fs.openSync(file, "r");
       try {
+        const size = fs.fstatSync(fd).size;
+        const lastByte = Buffer.alloc(1);
+        if (size) fs.readSync(fd, lastByte, 0, 1, size - 1);
+        this.needsNewline = size > 0 && lastByte[0] !== 10;
         this.items = readTail(fd);
       } finally {
         fs.closeSync(fd);
@@ -75,9 +89,22 @@ class LogStore {
 
   add(entry: Omit<LogEntry, "id">) {
     const item: LogEntry = { id: Date.now().toString(36) + "-" + (++this.seq).toString(36), ...entry };
+    item.prompt = detached(item.prompt);
+    if (item.error) item.error = detached(item.error);
     this.items.push(item);
     if (this.items.length > MAX_ENTRIES) this.items.splice(0, this.items.length - MAX_ENTRIES);
-    this.enqueue((file) => fs.promises.appendFile(file, JSON.stringify(item) + "\n"));
+    if (!this.pending) {
+      const batch = this.pending = { items: [] as LogEntry[], chars: 0 };
+      this.enqueue(async (file) => {
+        if (this.pending === batch) this.pending = undefined;
+        const lines = batch.items.map((x) => JSON.stringify(x)).join("\n");
+        await fs.promises.appendFile(file, (this.needsNewline ? "\n" : "") + lines + "\n");
+        this.needsNewline = false;
+      });
+    }
+    this.pending.items.push(item);
+    this.pending.chars += item.prompt.length + item.model.length + (item.error?.length ?? 0);
+    if (this.pending.items.length >= BATCH_SIZE || this.pending.chars >= BATCH_CHARS) this.pending = undefined;
     return item;
   }
 
@@ -106,6 +133,8 @@ class LogStore {
   }
 
   private rewrite() {
+    // Later appends must run after the snapshot replaces the file.
+    this.pending = undefined;
     const snapshot = this.items.slice();
     this.enqueue(async (file) => {
       const tmp = file + ".tmp";
@@ -114,6 +143,7 @@ class LogStore {
       }
       await fs.promises.writeFile(tmp, lines());
       await fs.promises.rename(tmp, file);
+      this.needsNewline = false;
     });
   }
 
@@ -122,7 +152,10 @@ class LogStore {
     this.writes = this.writes.then(async () => {
       await fs.promises.mkdir(path.dirname(file), { recursive: true });
       await write(file);
-    }).catch(() => { /* logging must never break a request */ });
+    }).catch(() => {
+      this.pending = undefined;
+      this.needsNewline = true;
+    });
   }
 
   flush() {

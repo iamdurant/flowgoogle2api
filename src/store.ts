@@ -12,17 +12,26 @@ const EXT: Record<string, string> = {
   "image/jpeg": "jpg",
   "image/webp": "webp",
 };
+const TYPES = new Map(Object.entries(EXT).map(([mime, ext]) => [ext, mime]));
+const IMAGE_NAME = /^([a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12})\.(png|jpg|webp)$/;
 
 export async function saveImage(data: Buffer, contentType: string) {
   const id = randomUUID();
-  const ext = EXT[contentType] || "png";
+  const ext = EXT[contentType.split(";")[0].trim().toLowerCase()] || "png";
   const file = path.resolve(config.imageDir, id + "." + ext);
+  const tmp = file + ".part";
   try {
-    await fs.writeFile(file, data);
-  } catch (err: any) {
-    if (err.code !== "ENOENT") throw err;
-    await fs.mkdir(path.dirname(file), { recursive: true });
-    await fs.writeFile(file, data);
+    try {
+      await fs.writeFile(tmp, data);
+    } catch (err: any) {
+      if (err.code !== "ENOENT") throw err;
+      await fs.mkdir(path.dirname(file), { recursive: true });
+      await fs.writeFile(tmp, data);
+    }
+    await fs.rename(tmp, file);
+  } catch (err) {
+    await fs.unlink(tmp).catch(() => {});
+    throw err;
   }
   entries.set(id, { file, expires: Date.now() + config.imageTtlMs, contentType });
   return { id, file, ext };
@@ -31,7 +40,7 @@ export async function saveImage(data: Buffer, contentType: string) {
 export function getImage(id: string): Entry | null {
   const e = entries.get(id);
   if (!e) return null;
-  if (e.expires < Date.now()) {
+  if (e.expires <= Date.now()) {
     entries.delete(id);
     void fs.unlink(e.file).catch(() => {});
     return null;
@@ -44,17 +53,47 @@ export function publicUrl(id: string, ext: string): string {
   return base.replace(/\/$/, "") + "/images/" + id + "." + ext;
 }
 
-/** Remove images left on disk by a previous run (they are not in the map). */
+/** Recover complete images without extending their original TTL. */
 export async function sweepDisk() {
   const dir = path.resolve(config.imageDir);
   await fs.mkdir(dir, { recursive: true });
-  const now = Date.now();
-  for await (const { name } of await fs.opendir(dir)) {
+  const started = Date.now();
+  async function restore(name: string) {
+    const partial = name.endsWith(".part");
+    const match = IMAGE_NAME.exec(partial ? name.slice(0, -5) : name);
+    if (!match || entries.has(match[1])) return;
+    const [, id, ext] = match;
     const file = path.join(dir, name);
     try {
-      const st = await fs.stat(file);
-      if (st.isFile() && now - st.mtimeMs > config.imageTtlMs) await fs.unlink(file);
-    } catch {}
+      const st = await fs.lstat(file);
+      if (!st.isFile() || entries.has(id)) return;
+      const expires = st.mtimeMs + config.imageTtlMs;
+      if (partial) {
+        if (st.mtimeMs < started) await fs.unlink(file);
+      } else if (expires <= Date.now()) {
+        await fs.unlink(file);
+      } else {
+        entries.set(id, { file, expires, contentType: TYPES.get(ext)! });
+      }
+    } catch (err: any) {
+      if (err.code !== "ENOENT") throw err;
+    }
+  }
+  const batch: string[] = [];
+  for await (const entry of await fs.opendir(dir)) {
+    if (!entry.isFile()) continue;
+    batch.push(entry.name);
+    if (batch.length === 32) await Promise.all(batch.splice(0).map(restore));
+  }
+  await Promise.all(batch.map(restore));
+}
+
+export async function sweepExpired(now = Date.now()) {
+  // Recovered entries are in directory order, not expiration order.
+  for (const [id, e] of entries) {
+    if (e.expires > now) continue;
+    entries.delete(id);
+    await fs.unlink(e.file).catch(() => {});
   }
 }
 
@@ -63,14 +102,11 @@ export function sweeper() {
   const tick = async () => {
     if (running) return;
     running = true;
-    const now = Date.now();
-    for (const [id, e] of entries) {
-      // Entries are inserted at write completion and share the same TTL.
-      if (e.expires >= now) break;
-      entries.delete(id);
-      await fs.unlink(e.file).catch(() => {});
+    try {
+      await sweepExpired();
+    } finally {
+      running = false;
     }
-    running = false;
   };
   setInterval(tick, 60_000).unref();
 }

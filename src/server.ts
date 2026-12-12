@@ -1,4 +1,4 @@
-import Fastify from "fastify";
+import Fastify, { type FastifyReply } from "fastify";
 import multipart from "@fastify/multipart";
 import fs from "node:fs";
 import { config } from "./config.js";
@@ -15,7 +15,7 @@ import { refreshFlowCookies } from "./cookie-check.js";
 import { logStore } from "./logs.js";
 
 const app = Fastify({ logger: { level: process.env.LOG_LEVEL || "info" }, bodyLimit: 30 * 1024 * 1024 });
-const editGate = new Semaphore(config.maxEditConcurrency);
+const editGate = new Semaphore(config.maxEditConcurrency, config.maxQueueSize);
 
 await app.register(multipart, { limits: { fileSize: MAX_INPUT_BYTES + 1, files: 4, fields: 32 } });
 
@@ -55,7 +55,22 @@ app.get("/v1/models", async () => ({
 }));
 
 function aspectOf(size?: string, aspect?: string): string {
-  return aspectFromSize(size, aspect || (config.defaultAspect !== "16:9" ? config.defaultAspect : undefined));
+  return aspectFromSize(size, aspect || (!size ? config.defaultAspect : undefined));
+}
+
+function upscale(quality: unknown) {
+  return quality === "2k" ? true : quality === "1k" ? false : config.default2k;
+}
+
+// IncomingMessage can close as soon as the body has been read. Only the
+// response tells us if the peer left while waiting for work to finish.
+function disconnectSignal(reply: FastifyReply) {
+  const controller = new AbortController();
+  if (reply.raw.destroyed) controller.abort();
+  else reply.raw.once("close", () => {
+    if (!reply.raw.writableFinished) controller.abort();
+  });
+  return controller.signal;
 }
 
 function actualResolution(images: Awaited<ReturnType<typeof generateImages>>): "1k" | "2k" | "mixed" | undefined {
@@ -66,24 +81,28 @@ function actualResolution(images: Awaited<ReturnType<typeof generateImages>>): "
 }
 
 app.post("/v1/images/generations", async (req, reply) => {
-  const body = (req.body || {}) as any;
-  const prompt = String(body.prompt || "").trim();
+  const { prompt: input, size, aspect_ratio, response_format, model, quality, n: count } = (req.body || {}) as any;
+  req.body = undefined;
+  const prompt = String(input || "").trim();
   if (!prompt) return reply.code(400).send({ error: { message: "prompt is required", type: "invalid_request_error" } });
 
   const started = Date.now();
-  const aspect = aspectOf(body.size, body.aspect_ratio);
-  const format = body.response_format === "b64_json" ? "b64_json" : "url";
-  const modelName = String(body.model || config.defaultModel);
-  const n = Number(body.n || 1);
+  const aspect = aspectOf(size, aspect_ratio);
+  const format = response_format === "b64_json" ? "b64_json" : "url";
+  const modelName = String(model || config.defaultModel);
+  const n = Number(count || 1);
+  const signal = disconnectSignal(reply);
 
   try {
     const images = await generateImages({
       prompt,
-      modelName: body.model,
+      signal,
+      modelName,
       n,
       aspect,
-      upscale2k: body.quality === "2k" ? true : body.quality === "1k" ? false : config.default2k,
+      upscale2k: upscale(quality),
     });
+    if (signal.aborted) return reply.hijack();
     const result = await imageResponse(images, prompt, format);
     logStore.add({
       at: started,
@@ -101,6 +120,7 @@ app.post("/v1/images/generations", async (req, reply) => {
     });
     return reply.type("application/json; charset=utf-8").send(result);
   } catch (e: any) {
+    if (signal.aborted) return reply.hijack();
     logStore.add({
       at: started,
       ms: Date.now() - started,
@@ -131,22 +151,26 @@ app.post("/v1/images/generations", async (req, reply) => {
 // generation gate is too late to bound memory for queued edit requests.
 app.post("/v1/images/edits", {
   onRequest: async (req, reply) => {
+    const signal = disconnectSignal(reply);
     try {
-      const release = await editGate.acquire(config.queueTimeoutMs);
-      if (reply.raw.destroyed) {
+      const release = await editGate.acquire(config.queueTimeoutMs, signal);
+      if (signal.aborted) {
         release();
-        return reply;
+        return reply.hijack();
       }
       reply.raw.once("close", release);
     } catch {
+      if (signal.aborted) return reply.hijack();
       return reply.code(429).send({ error: { message: "server busy: edit limit reached", type: "rate_limit_error" } });
     }
   },
 }, async (req, reply) => {
+  const signal = disconnectSignal(reply);
   let edit;
   try {
-    edit = await readEdit(req);
+    edit = await readEdit(req, signal);
   } catch (e: any) {
+    if (signal.aborted) return reply.hijack();
     return reply.code(400).send({ error: { message: String(e?.message || e).slice(0, 200), type: "invalid_request_error" } });
   }
   const { images, fields } = edit;
@@ -165,12 +189,14 @@ app.post("/v1/images/edits", {
   try {
     const out = await generateImages({
       prompt: prompt.trim(),
-      modelName: model,
+      signal,
+      modelName: editModel,
       n,
       aspect: editAspect,
-      upscale2k: config.default2k,
+      upscale2k: upscale(fields.quality),
       images,
     });
+    if (signal.aborted) return reply.hijack();
     const result = await imageResponse(out, prompt, editFormat);
     logStore.add({
       at: started,
@@ -188,6 +214,7 @@ app.post("/v1/images/edits", {
     });
     return reply.type("application/json; charset=utf-8").send(result);
   } catch (e: any) {
+    if (signal.aborted) return reply.hijack();
     logStore.add({
       at: started,
       ms: Date.now() - started,
@@ -215,31 +242,47 @@ app.post("/v1/images/edits", {
 });
 
 
-app.post("/v1/chat/completions", async (req, reply) => {
-  const body = (req.body || {}) as any;
+function chatOptions(body: any) {
   const messages = Array.isArray(body.messages) ? body.messages : [];
-  const lastUser = [...messages].reverse().find((m: any) => m.role === "user");
+  let lastUser;
+  for (let i = messages.length - 1; i >= 0; i--) {
+    if (messages[i]?.role === "user") {
+      lastUser = messages[i];
+      break;
+    }
+  }
   let prompt = "";
   if (typeof lastUser?.content === "string") prompt = lastUser.content;
   else if (Array.isArray(lastUser?.content)) {
-    prompt = lastUser.content.filter((p: any) => p.type === "text").map((p: any) => p.text).join("\n");
+    prompt = lastUser.content.filter((p: any) => p?.type === "text").map((p: any) => p.text).join("\n");
   }
-  prompt = String(prompt || body.prompt || "").trim();
+  return {
+    prompt: String(prompt || body.prompt || "").trim(),
+    chatModel: String(body.model || config.defaultModel),
+    n: Number(body.n || 1),
+    stream: Boolean(body.stream),
+  };
+}
+
+app.post("/v1/chat/completions", async (req, reply) => {
+  const { prompt, chatModel, n, stream } = chatOptions(req.body || {});
+  req.body = undefined;
   if (!prompt) return reply.code(400).send({ error: { message: "prompt is required", type: "invalid_request_error" } });
 
   const started = Date.now();
   const chatAspect = config.defaultAspect;
-  const chatModel = String(body.model || config.defaultModel);
-  const n = Number(body.n || 1);
+  const signal = disconnectSignal(reply);
 
   try {
     const images = await generateImages({
       prompt,
-      modelName: body.model,
+      signal,
+      modelName: chatModel,
       n,
       aspect: chatAspect,
       upscale2k: config.default2k,
     });
+    if (signal.aborted) return reply.hijack();
     const urls = await hostedUrls(images);
     logStore.add({
       at: started,
@@ -259,7 +302,7 @@ app.post("/v1/chat/completions", async (req, reply) => {
     const created = Math.floor(Date.now() / 1000);
     const id = "chatcmpl-" + created + "-" + Math.random().toString(36).slice(2, 8);
 
-    if (body.stream) {
+    if (stream) {
       reply.hijack();
       reply.raw.writeHead(200, {
         "content-type": "text/event-stream; charset=utf-8",
@@ -270,7 +313,7 @@ app.post("/v1/chat/completions", async (req, reply) => {
         id,
         object: "chat.completion.chunk",
         created,
-        model: body.model || config.defaultModel,
+        model: chatModel,
         choices: [{ index: 0, delta: { role: "assistant", content }, finish_reason: null }],
       };
       reply.raw.write("data: " + JSON.stringify(chunk) + "\n\n");
@@ -286,11 +329,12 @@ app.post("/v1/chat/completions", async (req, reply) => {
       id,
       object: "chat.completion",
       created,
-      model: body.model || config.defaultModel,
+      model: chatModel,
       choices: [{ index: 0, message: { role: "assistant", content }, finish_reason: "stop" }],
       usage: { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 },
     };
   } catch (e: any) {
+    if (signal.aborted) return reply.hijack();
     logStore.add({
       at: started,
       ms: Date.now() - started,
@@ -323,14 +367,24 @@ app.get("/", async () => ({
   endpoints: ["/v1/models", "/v1/images/generations", "/v1/images/edits", "/v1/chat/completions"],
 }));
 
+let imageRecovery: Promise<void>;
 app.get("/images/:name", async (req, reply) => {
   const name = (req.params as any).name as string;
   const id = name.split(".")[0];
-  const e = getImage(id);
+  let e = getImage(id);
+  if (!e) {
+    await imageRecovery;
+    e = getImage(id);
+  }
   if (!e) return reply.code(404).send({ error: { message: "not found" } });
+  const file = await fs.promises.open(e.file, "r").catch((err) => {
+    if (err.code !== "ENOENT") throw err;
+  });
+  if (!file) return reply.code(404).send({ error: { message: "not found" } });
   reply.header("content-type", e.contentType);
-  reply.header("cache-control", "public, max-age=300");
-  return reply.send(fs.createReadStream(e.file));
+  const maxAge = Math.max(0, Math.min(300, Math.floor((e.expires - Date.now()) / 1000)));
+  reply.header("cache-control", `public, max-age=${maxAge}`);
+  return reply.send(file.createReadStream());
 });
 
 app.get("/v1/accounts", async () => ({ data: accountPool.snapshot() }));
@@ -451,7 +505,7 @@ async function main() {
   if (!accountPool.count()) {
     app.log.warn("no accounts loaded; add one via the /admin page");
   }
-  void sweepDisk().catch((err) => app.log.warn({ err }, "image cleanup failed"));
+  imageRecovery = sweepDisk().catch((err) => app.log.warn({ err }, "image cleanup failed"));
   sweeper();
 
   // Warm one account up in the background: opens its browser page, creates the
