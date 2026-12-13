@@ -7,9 +7,16 @@
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230e1014'/%3E%3Cpath d='M10 24V8h12M10 16h9' stroke='%234f8cff' stroke-width='3' stroke-linecap='round' fill='none'/%3E%3C/svg%3E">
 <script>
 (function () {
-  var saved = localStorage.getItem("flowTheme");
-  var dark = saved ? saved === "dark" : !window.matchMedia("(prefers-color-scheme: light)").matches;
-  document.documentElement.setAttribute("data-theme", dark ? "dark" : "light");
+  var mq = window.matchMedia("(prefers-color-scheme: light)");
+  function apply() {
+    var mode = localStorage.getItem("flowTheme");
+    var dark = mode === "dark" ? true : mode === "light" ? false : !mq.matches;
+    document.documentElement.setAttribute("data-theme", dark ? "dark" : "light");
+    if (window.__onTheme) window.__onTheme();
+  }
+  apply();
+  window.__applyTheme = apply;
+  if (mq.addEventListener) mq.addEventListener("change", apply);
 })();
 </script>
 <style>
@@ -25,6 +32,7 @@
     --ok: #12805c; --warn: #9a6a15; --bad: #bf3b52; --overlay: rgba(17, 24, 39, .38);
     --shadow: 0 18px 45px rgba(15, 23, 42, .16);
   }
+  :root { --top-h: 56px; }
   * { box-sizing: border-box; }
   html, body { height: 100%; }
   body {
@@ -32,108 +40,217 @@
     font: 14px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans SC", sans-serif;
     -webkit-font-smoothing: antialiased;
   }
+  body.noscroll { overflow: hidden; }
   code, .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+  code { background: var(--panel2); padding: 1px 5px; border-radius: 4px; font-size: 12px; }
   button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
-  input, textarea { font: inherit; color: inherit; background: var(--panel2); border: 1px solid var(--line); border-radius: 7px; padding: 9px 11px; width: 100%; }
-  input:focus, textarea:focus, button:focus-visible { outline: 2px solid color-mix(in srgb, var(--accent) 55%, transparent); outline-offset: 1px; }
+  input, textarea, select { font: inherit; color: inherit; background: var(--panel2); border: 1px solid var(--line); border-radius: 7px; padding: 9px 11px; width: 100%; }
+  select { width: auto; padding: 6px 9px; cursor: pointer; }
+  input:focus, textarea:focus, select:focus, button:focus-visible { outline: 2px solid color-mix(in srgb, var(--accent) 55%, transparent); outline-offset: 1px; }
+  input.invalid { border-color: var(--bad); }
+  input[readonly] { opacity: .7; }
   textarea { min-height: 104px; resize: vertical; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; line-height: 1.5; }
-  input[type="checkbox"] { accent-color: var(--accent); width: 15px; height: 15px; cursor: pointer; }
+  input[type="checkbox"] { accent-color: var(--accent); width: 15px; height: 15px; padding: 0; cursor: pointer; }
+  [hidden] { display: none !important; }
 
-  .wrap { max-width: 1120px; margin: 0 auto; padding: 24px 28px 64px; }
-  .top { display: flex; align-items: center; gap: 22px; margin-bottom: 24px; }
+  .wrap { max-width: 1240px; margin: 0 auto; padding: 0 28px 64px; }
+  .top { position: sticky; top: 0; z-index: 20; height: var(--top-h); display: flex; align-items: center; gap: 22px; margin-bottom: 14px; background: color-mix(in srgb, var(--bg) 88%, transparent); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); }
   .brand { display: flex; align-items: center; gap: 9px; white-space: nowrap; }
   .brand svg { width: 20px; height: 20px; color: var(--accent); }
   .brand h1 { margin: 0; font-size: 14px; font-weight: 600; letter-spacing: -.01em; }
-  .brand .tag { color: var(--muted); font-size: 10px; letter-spacing: .14em; text-transform: uppercase; }
+  .brand .tag { color: var(--muted); font-size: 11px; letter-spacing: .14em; text-transform: uppercase; }
   .nav { display: flex; gap: 2px; margin-right: auto; }
   .nav-item { padding: 6px 11px; border-radius: 7px; color: var(--muted); font-size: 13px; }
   .nav-item:hover { color: var(--fg); background: var(--panel2); }
-  .nav-item.active { color: var(--fg); background: var(--panel2); }
+  .nav-item[aria-current="page"] { color: var(--fg); background: var(--panel2); }
   .tools { display: flex; align-items: center; gap: 6px; }
-  .icon-btn { width: 32px; height: 32px; border-radius: 7px; display: inline-flex; align-items: center; justify-content: center; color: var(--muted); }
+  .icon-btn { width: 34px; height: 34px; border-radius: 7px; display: inline-flex; align-items: center; justify-content: center; color: var(--muted); flex: none; }
   .icon-btn:hover { background: var(--panel2); color: var(--fg); }
+  .icon-btn:disabled { cursor: default; }
   .icon-btn svg { width: 16px; height: 16px; }
-  .text-btn { padding: 6px 10px; border-radius: 7px; color: var(--muted); font-size: 13px; }
+  .icon-btn.busy svg { animation: spin .8s linear infinite; }
+  .text-btn { padding: 5px 9px; border-radius: 7px; color: var(--muted); font-size: 13px; white-space: nowrap; }
   .text-btn:hover { background: var(--panel2); color: var(--fg); }
+  .text-btn.accent { color: var(--accent); }
+  .text-btn.accent:hover { background: color-mix(in srgb, var(--accent) 12%, transparent); }
+  .text-btn.danger:hover { color: var(--bad); background: color-mix(in srgb, var(--bad) 12%, transparent); }
 
-  .section-head { display: flex; align-items: center; justify-content: space-between; margin: 18px 0 10px; }
+  .section-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 6px 0 12px; flex-wrap: wrap; }
   .section-head h2 { margin: 0; font-size: 12px; font-weight: 600; letter-spacing: .1em; text-transform: uppercase; color: var(--muted); }
   .row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-  .btn { display: inline-flex; align-items: center; gap: 6px; padding: 7px 12px; border-radius: 7px; font-size: 13px; border: 1px solid var(--line); background: var(--panel); }
+  .btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 7px 12px; border-radius: 7px; font-size: 13px; border: 1px solid var(--line); background: var(--panel); white-space: nowrap; }
   .btn:hover { background: var(--panel2); }
   .btn:disabled { opacity: .45; cursor: default; }
+  .btn.sm { padding: 4px 10px; }
   .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); }
-  .btn.primary:hover { filter: brightness(1.06); }
+  .btn.primary:hover { filter: brightness(1.06); background: var(--accent); }
+  .btn.danger { color: var(--bad); }
+  .btn.danger:hover { background: color-mix(in srgb, var(--bad) 12%, transparent); }
+  .btn.danger-solid { background: var(--bad); border-color: var(--bad); color: #fff; }
+  .btn.danger-solid:hover { background: var(--bad); filter: brightness(1.08); }
   .btn svg { width: 14px; height: 14px; }
+  .btn.busy { opacity: .75; cursor: progress; }
+  .btn.busy::after { content: ""; width: 12px; height: 12px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: spin .7s linear infinite; }
+  .search { width: 230px; padding: 7px 11px; font-size: 13px; }
 
-  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+  .menu-wrap { position: relative; }
+  .menu { position: absolute; right: 0; top: calc(100% + 6px); min-width: 170px; background: var(--panel); border: 1px solid var(--line); border-radius: 9px; box-shadow: var(--shadow); padding: 4px; z-index: 30; }
+  .menu button { display: block; width: 100%; text-align: left; padding: 8px 10px; border-radius: 6px; font-size: 13px; }
+  .menu button:hover, .menu button:focus-visible { background: var(--panel2); }
+
+  .stats { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; margin-bottom: 14px; }
+  .stat { text-align: left; padding: 10px 14px; border: 1px solid var(--line); background: var(--panel); border-radius: 10px; display: flex; flex-direction: column; gap: 1px; }
+  .stat:hover { background: var(--panel2); }
+  .stat[aria-pressed="true"] { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 8%, var(--panel)); }
+  .stat .k { font-size: 12px; color: var(--muted); display: flex; align-items: center; gap: 6px; }
+  .stat .v { font-size: 22px; font-weight: 600; letter-spacing: -.02em; font-variant-numeric: tabular-nums; line-height: 1.25; }
+
+  .batch { display: flex; align-items: center; gap: 8px; padding: 7px 12px; margin-bottom: 10px; border: 1px solid color-mix(in srgb, var(--accent) 40%, var(--line)); background: color-mix(in srgb, var(--accent) 8%, var(--panel)); border-radius: 10px; font-size: 13px; flex-wrap: wrap; }
+  .batch .spacer { margin-right: auto; }
+
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; overflow: clip; }
   table { width: 100%; border-collapse: collapse; }
-  th { text-align: left; padding: 10px 14px; font-size: 11px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); border-bottom: 1px solid var(--line); }
-  td { padding: 12px 14px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+  .tbl { table-layout: fixed; }
+  th { text-align: left; padding: 10px 10px; font-size: 12px; font-weight: 600; letter-spacing: .06em; color: var(--muted); border-bottom: 1px solid var(--line); background: var(--panel); position: sticky; top: var(--top-h); z-index: 2; white-space: nowrap; }
+  th.col-sel, td.sel-cell { width: 40px; padding-left: 14px; padding-right: 0; }
+  td { padding: 11px 10px; overflow: hidden; border-bottom: 1px solid var(--line); vertical-align: middle; }
   tr:last-child td { border-bottom: 0; }
-  .num { font-variant-numeric: tabular-nums; }
-  .status { display: inline-flex; align-items: center; gap: 7px; font-size: 13px; }
-  .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--muted); }
+  tr.rw { cursor: pointer; }
+  tr.rw:hover td { background: color-mix(in srgb, var(--fg) 3%, transparent); }
+  tr.rw.sel td { background: color-mix(in srgb, var(--accent) 7%, transparent); }
+  .num { font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .nw { white-space: nowrap; }
+  .status { display: inline-flex; align-items: center; gap: 7px; font-size: 13px; white-space: nowrap; }
+  .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--muted); flex: none; }
   .dot.ok { background: var(--ok); } .dot.bad { background: var(--bad); } .dot.warn { background: var(--warn); } .dot.off { background: var(--muted); }
-  .ok-text { color: var(--ok); } .bad-text { color: var(--bad); }
+  .ok-text { color: var(--ok); } .bad-text { color: var(--bad); } .warn-text { color: var(--warn); }
   .muted { color: var(--muted); }
-  .err { color: var(--bad); font-size: 12px; max-width: 320px; word-break: break-word; }
-  .clip { max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .sub { font-size: 12px; color: var(--muted); }
+  .err { color: var(--bad); font-size: 12px; word-break: break-word; }
+  .err-line { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--bad); font-size: 12px; }
+  .clip { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .id-btn { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-weight: 500; text-align: left; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: block; }
+  .id-btn:hover { color: var(--accent); }
   .actions { display: flex; gap: 2px; justify-content: flex-end; }
-  .actions .text-btn { padding: 5px 8px; }
-  .actions .danger:hover { color: var(--bad); background: color-mix(in srgb, var(--bad) 12%, transparent); }
-  .empty { padding: 40px 14px; text-align: center; color: var(--muted); }
-  .pager { display: flex; align-items: center; justify-content: space-between; margin-top: 10px; font-size: 12px; }
-  .placeholder { padding: 56px 24px; text-align: center; color: var(--muted); }
+  .rate { display: block; width: 44px; height: 4px; border-radius: 2px; margin-top: 5px; background: color-mix(in srgb, var(--bad) 45%, var(--panel2)); overflow: hidden; }
+  .rate i { display: block; height: 100%; background: var(--ok); }
+  .empty { padding: 44px 14px; text-align: center; color: var(--muted); }
+  .empty .btn { margin-top: 12px; }
+  .skel { height: 12px; border-radius: 6px; width: 100%; background: linear-gradient(90deg, var(--panel2), color-mix(in srgb, var(--fg) 8%, var(--panel2)), var(--panel2)); background-size: 200% 100%; animation: shimmer 1.3s infinite linear; }
+  .pager { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 10px; font-size: 12px; flex-wrap: wrap; }
+  .check-inline { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); cursor: pointer; font-size: 12px; }
 
   .overlay { position: fixed; inset: 0; background: var(--overlay); display: flex; align-items: center; justify-content: center; padding: 24px; z-index: 40; }
-  .modal { width: 580px; max-width: 100%; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow); }
+  .overlay.front { z-index: 48; }
+  .overlay.right { justify-content: flex-end; align-items: stretch; padding: 0; }
+  .modal { width: 580px; max-width: 100%; max-height: 100%; display: flex; flex-direction: column; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow); }
   .modal.wide { width: 640px; }
-  .modal-head { display: flex; align-items: center; justify-content: space-between; padding: 15px 18px; border-bottom: 1px solid var(--line); }
+  .modal.sm { width: 440px; }
+  .modal-head { display: flex; align-items: center; justify-content: space-between; padding: 14px 18px; border-bottom: 1px solid var(--line); flex: none; }
   .modal-head h3 { margin: 0; font-size: 14px; font-weight: 600; }
-  .modal-body { padding: 18px; display: grid; gap: 14px; }
-  .modal-foot { display: flex; justify-content: flex-end; gap: 8px; padding: 13px 18px; border-top: 1px solid var(--line); }
+  .modal-body { padding: 18px; display: grid; gap: 14px; overflow: auto; }
+  .modal-body p { margin: 0; }
+  .modal-foot { display: flex; align-items: center; justify-content: flex-end; gap: 8px; padding: 12px 18px; border-top: 1px solid var(--line); flex: none; }
+  .modal-foot .spacer { margin-right: auto; }
+  .modal-foot .hint { margin-top: 0; }
   .field label { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); margin-bottom: 6px; }
-  .kv { display: grid; grid-template-columns: 84px 1fr; gap: 8px 14px; font-size: 13px; }
+  .hint { font-size: 12px; color: var(--muted); margin-top: 6px; }
+  .hint.warn { color: var(--warn); } .hint.bad { color: var(--bad); }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+  .chip { font-size: 12px; padding: 1px 9px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+  .chip.ok { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 40%, var(--line)); }
+  .chip.miss { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 45%, var(--line)); }
+  details.how { border: 1px solid var(--line); border-radius: 8px; background: var(--panel2); padding: 8px 12px; font-size: 12px; }
+  details.how summary { cursor: pointer; color: var(--muted); }
+  details.how ol { margin: 8px 0 2px; padding-left: 18px; line-height: 1.75; }
+  details.how li { margin-bottom: 4px; }
+  .kv { display: grid; grid-template-columns: 84px 1fr; gap: 8px 14px; font-size: 13px; margin: 0; }
   .kv dt { color: var(--muted); }
   .kv dd { margin: 0; word-break: break-word; }
-  .kv .full { margin-top: 4px; max-height: 160px; overflow: auto; background: var(--panel2); border: 1px solid var(--line); border-radius: 7px; padding: 8px 10px; }
+  .kv .full { margin-top: 4px; max-height: 160px; overflow: auto; background: var(--panel2); border: 1px solid var(--line); border-radius: 7px; padding: 8px 10px; white-space: pre-wrap; }
+  .kv .copy { margin-top: 4px; }
+  .id-list, ul.plain { margin: 8px 0 0; padding-left: 18px; max-height: 180px; overflow: auto; font-size: 13px; }
+  .drawer { width: 440px; max-width: 100%; height: 100%; background: var(--panel); border-left: 1px solid var(--line); box-shadow: var(--shadow); display: flex; flex-direction: column; animation: slideIn .18s ease-out; }
+  .drawer-body { padding: 18px; overflow: auto; flex: 1; }
+  .section-title { margin: 18px 0 8px; font-size: 12px; font-weight: 600; letter-spacing: .08em; color: var(--muted); }
 
-  .help-wrap { position: relative; display: inline-flex; align-items: center; }
-  .help { width: 16px; height: 16px; border-radius: 50%; border: 1px solid var(--line); color: var(--muted); font-size: 11px; line-height: 1; display: inline-flex; align-items: center; justify-content: center; }
-  .help:hover { color: var(--fg); border-color: var(--muted); }
-  .pop { position: absolute; left: -6px; top: 24px; width: 360px; background: var(--panel); border: 1px solid var(--line); border-radius: 9px; box-shadow: var(--shadow); padding: 12px 14px; text-align: left; z-index: 10; display: none; }
-  .help-wrap:hover .pop, .help-wrap:focus-within .pop, .pop:hover { display: block; }
-  .pop ol { margin: 0; padding-left: 18px; color: var(--fg); font-size: 12px; line-height: 1.7; }
-  .pop li { margin-bottom: 6px; }
-  .pop code { background: var(--panel2); padding: 1px 5px; border-radius: 4px; font-size: 11px; }
+  .setting { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 14px 16px; border-bottom: 1px solid var(--line); }
+  .setting:last-child { border-bottom: 0; }
+  .setting .hint { margin-top: 2px; }
+  .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+  .seg button { padding: 6px 14px; font-size: 13px; color: var(--muted); }
+  .seg button + button { border-left: 1px solid var(--line); }
+  .seg button[aria-pressed="true"] { background: var(--panel2); color: var(--fg); }
 
-  #toasts { position: fixed; top: 16px; left: 50%; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 8px; z-index: 60; pointer-events: none; }
-  .toast { min-width: 220px; max-width: 440px; padding: 9px 14px; border-radius: 8px; background: var(--panel); border: 1px solid var(--line); box-shadow: var(--shadow); font-size: 13px; text-align: center; animation: toastIn .2s ease-out; }
+  #toasts { position: fixed; top: 14px; left: 50%; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 8px; z-index: 60; pointer-events: none; width: max-content; max-width: calc(100vw - 24px); }
+  .toast { pointer-events: auto; min-width: 220px; max-width: 460px; padding: 9px 12px 9px 14px; border-radius: 8px; background: var(--panel); border: 1px solid var(--line); box-shadow: var(--shadow); font-size: 13px; display: flex; align-items: flex-start; gap: 10px; animation: toastIn .2s ease-out; }
+  .toast-msg { flex: 1; word-break: break-word; }
+  .toast-x { color: var(--muted); font-size: 16px; line-height: 1.2; padding: 0 2px; }
+  .toast-x:hover { color: var(--fg); }
   .toast.ok { border-color: color-mix(in srgb, var(--ok) 45%, var(--line)); }
   .toast.bad { border-color: color-mix(in srgb, var(--bad) 50%, var(--line)); }
-  .toast.out { animation: toastOut .45s ease-in forwards; }
+  .toast.out { animation: toastOut .3s ease-in forwards; }
   @keyframes toastIn { from { opacity: 0; transform: translateY(-14px); } to { opacity: 1; transform: translateY(0); } }
   @keyframes toastOut { from { opacity: 1; transform: translateY(0); } to { opacity: 0; transform: translateY(-10px); } }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  @keyframes shimmer { from { background-position: 200% 0; } to { background-position: -200% 0; } }
+  @keyframes slideIn { from { transform: translateX(28px); opacity: 0; } to { transform: translateX(0); opacity: 1; } }
 
   #boot { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; background: var(--bg); color: var(--muted); font-size: 13px; z-index: 50; }
   #login { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; padding: 24px; background: var(--bg); z-index: 45; }
-  .login-card { width: 380px; text-align: center; }
+  .login-card { width: 380px; max-width: 100%; text-align: center; }
   .login-rule { width: 26px; height: 2px; background: var(--line); margin: 0 auto 20px; }
   .login-brand { font-size: 44px; letter-spacing: -.045em; line-height: 1.04; margin-bottom: 8px; white-space: nowrap; }
   .lb-flow { font-weight: 300; color: var(--muted); }
   .lb-google { font-weight: 650; color: var(--fg); }
   .lb-rest { font-weight: 650; color: var(--accent); }
-  .login-sub { margin: 0 0 28px; color: var(--muted); font-size: 10px; letter-spacing: .32em; text-transform: uppercase; }
-  .login-card input { text-align: center; letter-spacing: .08em; }
-  .login-card .btn { width: 100%; margin-top: 12px; justify-content: center; }
-  [hidden] { display: none !important; }
-  @media (max-width: 760px) {
-    .wrap { padding: 18px 14px 48px; }
-    .top { flex-wrap: wrap; gap: 10px; }
+  .login-sub { margin: 0 0 28px; color: var(--muted); font-size: 11px; letter-spacing: .32em; text-transform: uppercase; }
+  .pw { position: relative; }
+  .pw input { text-align: center; letter-spacing: .08em; padding-right: 40px; padding-left: 40px; }
+  .pw-toggle { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); width: 34px; height: 34px; border-radius: 7px; color: var(--muted); display: inline-flex; align-items: center; justify-content: center; }
+  .pw-toggle:hover { color: var(--fg); background: var(--panel); }
+  .pw-toggle svg { width: 16px; height: 16px; }
+  .login-err { min-height: 20px; margin-top: 8px; color: var(--bad); font-size: 12px; }
+  .remember { display: inline-flex; align-items: center; gap: 7px; color: var(--muted); font-size: 12px; cursor: pointer; }
+  .login-card .btn { width: 100%; margin-top: 14px; padding: 9px 12px; }
+
+  @media (pointer: coarse) {
+    .icon-btn { width: 40px; height: 40px; }
+    .btn { padding: 9px 14px; }
+    .text-btn { padding: 8px 10px; }
+  }
+  @media (max-width: 960px) {
+    .wrap { padding: 0 14px 48px; }
+    .top { position: static; height: auto; flex-wrap: wrap; gap: 8px 12px; padding: 12px 0 4px; }
     .nav { order: 3; width: 100%; }
-    th:nth-child(3), td:nth-child(3), th:nth-child(6), td:nth-child(6) { display: none; }
+    .brand { margin-right: auto; }
+    .stats { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .search { width: 100%; }
+    .section-head .row { width: 100%; }
+    .section-head .row .menu-wrap { margin-left: auto; }
+    .tbl thead { display: none; }
+    .tbl, .tbl tbody, .tbl tr, .tbl td { display: block; width: 100%; }
+    .tbl tr.rw { position: relative; padding: 12px 14px 10px; border-bottom: 1px solid var(--line); }
+    .tbl tr:last-child { border-bottom: 0; }
+    .tbl td { padding: 2px 0; border: 0; display: flex; align-items: baseline; gap: 10px; background: transparent !important; }
+    .tbl td[data-label]::before { content: attr(data-label); flex: none; width: 64px; font-size: 12px; color: var(--muted); }
+    .tbl td.sel-cell { position: absolute; top: 14px; right: 12px; width: auto; padding: 0; }
+    .tbl td.act-cell { padding-top: 8px; }
+    .tbl td.act-cell .actions { justify-content: flex-start; flex-wrap: wrap; margin-left: -9px; }
+    .tbl td.empty { display: block; }
+    .tbl td > div { min-width: 0; }
+    .tbl .err-line, .tbl .clip, .tbl .id-btn { max-width: none; }
+    .tbl .clip { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+    .setting { flex-wrap: wrap; }
     .login-brand { font-size: 34px; }
+  }
+  @media (max-width: 520px) {
+    .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .overlay { padding: 12px; }
+    .modal-foot { flex-wrap: wrap; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
   }
 </style>
 </head>
@@ -142,24 +259,29 @@
 <div id="boot"><span>加载中…</span></div>
 
 <div id="login" hidden>
-  <div class="login-card">
+  <form class="login-card" id="loginForm">
     <div class="login-rule"></div>
     <div class="login-brand"><span class="lb-flow">flow</span><span class="lb-google">google</span><span class="lb-rest">2api</span></div>
     <p class="login-sub">account console</p>
-    <input id="key" type="password" placeholder="AUTH_KEY" autocomplete="current-password">
-    <button class="btn primary" id="loginBtn">进入</button>
-  </div>
+    <div class="pw">
+      <input id="key" type="password" placeholder="AUTH_KEY" autocomplete="current-password" aria-label="访问密钥" aria-describedby="loginErr">
+      <button type="button" class="pw-toggle" id="pwToggle" aria-label="显示密钥" aria-pressed="false"></button>
+    </div>
+    <div class="login-err" id="loginErr" role="alert"></div>
+    <label class="remember"><input type="checkbox" id="remember"> 在此设备上记住密钥</label>
+    <button class="btn primary" id="loginBtn" type="submit">进入</button>
+  </form>
 </div>
 
 <div id="app" class="wrap" hidden>
-  <div class="top">
+  <header class="top">
     <div class="brand">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M7 19V5h9M7 12h7"/></svg>
       <h1>flowgoogle2api</h1>
       <span class="tag">console</span>
     </div>
-    <nav class="nav">
-      <button class="nav-item active" data-view="accounts">号池管理</button>
+    <nav class="nav" aria-label="主导航">
+      <button class="nav-item" data-view="accounts">号池管理</button>
       <button class="nav-item" data-view="logs">日志管理</button>
       <button class="nav-item" data-view="settings">设置</button>
     </nav>
@@ -167,36 +289,64 @@
       <button class="icon-btn" id="themeBtn" title="切换主题" aria-label="切换主题"></button>
       <button class="text-btn" id="logout">退出</button>
     </div>
-  </div>
+  </header>
 
   <section class="view" data-view="accounts">
     <div class="section-head">
       <h2>账号</h2>
       <div class="row">
-        <button class="btn" id="accImport">导入</button>
+        <input id="accSearch" class="search" type="search" placeholder="搜索 ID / 邮箱（按 / 聚焦）" aria-label="搜索账号" autocomplete="off">
+        <div class="menu-wrap">
+          <button class="btn" id="moreBtn" aria-haspopup="menu" aria-expanded="false"><span id="moreLabel">更多</span>
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 6l4 4 4-4"/></svg></button>
+          <div class="menu" id="moreMenu" role="menu" hidden>
+            <button role="menuitem" id="accImport">导入账号…</button>
+            <button role="menuitem" id="accExport">导出账号…</button>
+          </div>
+        </div>
         <input id="accImportFile" type="file" accept=".json,application/json" hidden>
-        <button class="btn" id="accExport">导出</button>
-        <button class="btn" id="accRefresh">刷新</button>
-        <button class="btn" id="accSelectAll">全选</button>
-        <button class="btn" id="accDeleteSel" disabled>删除所选</button>
         <button class="btn primary" id="openModal">
           <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M8 3v10M3 8h10"/></svg>
-          新增 / 更新账号
+          新增账号
         </button>
       </div>
     </div>
+
+    <div class="stats" id="accStats" role="group" aria-label="按状态筛选">
+      <button class="stat" data-status="all" aria-pressed="true"><span class="k">全部</span><span class="v" id="statAll">–</span></button>
+      <button class="stat" data-status="ok" aria-pressed="false"><span class="k"><span class="dot ok"></span>正常</span><span class="v" id="statOk">–</span></button>
+      <button class="stat" data-status="cool" aria-pressed="false"><span class="k"><span class="dot warn"></span>冷却中</span><span class="v" id="statCool">–</span></button>
+      <button class="stat" data-status="bad" aria-pressed="false"><span class="k"><span class="dot bad"></span>登录失效</span><span class="v" id="statBad">–</span></button>
+      <button class="stat" data-status="off" aria-pressed="false"><span class="k"><span class="dot off"></span>已停用</span><span class="v" id="statOff">–</span></button>
+    </div>
+
+    <div class="batch" id="accBatch" hidden>
+      <strong id="batchCount">已选 0 项</strong>
+      <button class="text-btn accent" id="batchAll" hidden></button>
+      <span class="spacer"></span>
+      <button class="btn sm" id="batchEnable">启用</button>
+      <button class="btn sm" id="batchDisable">停用</button>
+      <button class="btn sm danger" id="batchDelete">删除</button>
+      <button class="text-btn" id="batchClear">取消选择</button>
+    </div>
+
     <div class="panel">
-      <table>
+      <table class="tbl">
+        <colgroup><col style="width:40px"><col style="width:16%"><col style="width:13%"><col style="width:11%"><col style="width:12%"><col><col style="width:56px"><col style="width:216px"></colgroup>
         <thead><tr>
-          <th style="width:40px"><input type="checkbox" id="accAllCheck" aria-label="全选"></th>
-          <th>ID</th><th>状态</th><th>Cookie</th><th>成功 / 失败</th><th>最近错误</th><th>在途</th><th></th>
+          <th class="col-sel"><input type="checkbox" id="accAllCheck" aria-label="选择本页全部"></th>
+          <th>账号</th><th>状态</th><th>Cookie</th><th>成功 / 失败</th><th>最近错误</th><th>在途</th><th></th>
         </tr></thead>
-        <tbody id="rows"><tr><td colspan="8" class="empty">加载中…</td></tr></tbody>
+        <tbody id="rows"></tbody>
       </table>
     </div>
     <div class="pager">
-      <span class="muted" id="accMeta">第 1/1 页，共 0 条</span>
+      <span class="muted" id="accMeta"></span>
       <div class="row">
+        <span class="muted" id="accUpdated"></span>
+        <label class="check-inline"><input type="checkbox" class="js-auto"> 自动刷新</label>
+        <button class="icon-btn" id="accRefresh" title="立即刷新" aria-label="立即刷新"></button>
+        <select id="accSize" aria-label="每页条数"><option value="10">10 条/页</option><option value="20">20 条/页</option><option value="50">50 条/页</option></select>
         <button class="btn" id="accPrev">上一页</button>
         <button class="btn" id="accNext">下一页</button>
       </div>
@@ -204,26 +354,30 @@
   </section>
 
   <section class="view" data-view="logs" hidden>
-    <div class="section-head">
-      <h2>请求日志</h2>
-      <div class="row">
-        <button class="btn" id="logRefresh">刷新</button>
-        <button class="btn" id="logSelectAll">全选</button>
-        <button class="btn" id="logDeleteSel" disabled>删除所选</button>
-      </div>
+    <div class="section-head"><h2>请求日志</h2></div>
+    <div class="batch" id="logBatch" hidden>
+      <strong id="logBatchCount">已选 0 项</strong>
+      <span class="spacer"></span>
+      <button class="btn sm danger" id="logBatchDelete">删除</button>
+      <button class="text-btn" id="logBatchClear">取消选择</button>
     </div>
     <div class="panel">
-      <table>
+      <table class="tbl">
+        <colgroup><col style="width:40px"><col style="width:132px"><col style="width:64px"><col style="width:76px"><col style="width:22%"><col style="width:76px"><col><col style="width:112px"></colgroup>
         <thead><tr>
-          <th style="width:40px"><input type="checkbox" id="logAllCheck" aria-label="全选"></th>
+          <th class="col-sel"><input type="checkbox" id="logAllCheck" aria-label="选择本页全部"></th>
           <th>时间</th><th>耗时</th><th>状态</th><th>模型 / 比例</th><th>分辨率</th><th>提示词</th><th></th>
         </tr></thead>
-        <tbody id="logRows"><tr><td colspan="8" class="empty">加载中…</td></tr></tbody>
+        <tbody id="logRows"></tbody>
       </table>
     </div>
     <div class="pager">
-      <span class="muted" id="logMeta">第 1/1 页，共 0 条</span>
+      <span class="muted" id="logMeta"></span>
       <div class="row">
+        <span class="muted" id="logUpdated"></span>
+        <label class="check-inline"><input type="checkbox" class="js-auto"> 自动刷新</label>
+        <button class="icon-btn" id="logRefresh" title="立即刷新" aria-label="立即刷新"></button>
+        <select id="logSize" aria-label="每页条数"><option value="20">20 条/页</option><option value="50">50 条/页</option><option value="100">100 条/页</option></select>
         <button class="btn" id="logPrev">上一页</button>
         <button class="btn" id="logNext">下一页</button>
       </div>
@@ -232,88 +386,295 @@
 
   <section class="view" data-view="settings" hidden>
     <div class="section-head"><h2>设置</h2></div>
-    <div class="panel placeholder">设置项还没想好，先留个位置。</div>
+    <div class="panel">
+      <div class="setting">
+        <div><div>主题</div><div class="hint">“跟随系统”会随操作系统的深浅色自动切换</div></div>
+        <div class="seg" id="themeSeg" role="group" aria-label="主题">
+          <button data-mode="system" aria-pressed="false">跟随系统</button>
+          <button data-mode="light" aria-pressed="false">浅色</button>
+          <button data-mode="dark" aria-pressed="false">深色</button>
+        </div>
+      </div>
+      <div class="setting">
+        <div><div>自动刷新间隔</div><div class="hint">页面在后台或有弹窗打开时会自动暂停</div></div>
+        <select id="refreshSec" aria-label="自动刷新间隔">
+          <option value="5">5 秒</option><option value="10">10 秒</option><option value="30">30 秒</option><option value="60">60 秒</option>
+        </select>
+      </div>
+      <div class="setting">
+        <div><div>登录状态</div><div class="hint" id="authHint"></div></div>
+        <button class="btn" id="logout2">退出登录</button>
+      </div>
+    </div>
+    <p class="hint">以上偏好只保存在当前浏览器。</p>
   </section>
 </div>
 
 <div class="overlay" id="modal" hidden>
   <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
     <div class="modal-head">
-      <h3 id="modalTitle">新增 / 更新账号</h3>
-      <button class="icon-btn" id="closeModal" aria-label="关闭">
+      <h3 id="modalTitle">新增账号</h3>
+      <button class="icon-btn" data-close aria-label="关闭">
         <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 4l8 8M12 4l-8 8"/></svg>
       </button>
     </div>
     <div class="modal-body">
       <div class="field">
         <label for="accId">账号 ID</label>
-        <input id="accId" placeholder="例如 main" style="max-width:240px">
+        <input id="accId" placeholder="例如 main" style="max-width:260px" autocomplete="off" spellcheck="false">
+        <div class="hint" id="idHint"></div>
       </div>
       <div class="field">
-        <label for="cookie">
-          Cookie
-          <span class="help-wrap">
-            <button class="help" type="button" aria-label="如何获取 Cookie">?</button>
-            <div class="pop">
-              <ol>
-                <li>打开 <code>flow.google.com</code>，F12 → Network → 刷新 → 点任意一个 <code>flow.google.com</code> 请求 → Request Headers → 复制 <code>Cookie</code> 整行。</li>
-                <li>Application → Cookies → 选 <code>https://accounts.google.com</code> → 复制 <code>LSID</code> 的值，追加到刚才那行末尾：<code>; LSID=...</code></li>
-                <li>把合并后的整行粘贴到下面，保存。</li>
-              </ol>
-            </div>
-          </span>
-        </label>
+        <label for="cookie">Cookie</label>
         <textarea id="cookie" placeholder="SID=...; SAPISID=...; OSID=...; __Secure-OSID=...; LSID=..." spellcheck="false"></textarea>
+        <div class="chips" id="cookieChips"></div>
+        <div class="hint" id="cookieHint"></div>
       </div>
+      <details class="how">
+        <summary>如何获取 Cookie</summary>
+        <ol>
+          <li>打开 <code>flow.google.com</code>，F12 → Network → 刷新 → 点任意一个 <code>flow.google.com</code> 请求 → Request Headers → 复制 <code>Cookie</code> 整行。</li>
+          <li>Application → Cookies → 选 <code>https://accounts.google.com</code> → 复制 <code>LSID</code> 的值，追加到刚才那行末尾：<code>; LSID=...</code></li>
+          <li>把合并后的整行粘贴到上面，保存时会向 Google 校验。</li>
+        </ol>
+      </details>
     </div>
     <div class="modal-foot">
-      <button class="btn" id="cancelModal">取消</button>
-      <button class="btn primary" id="saveAccount">保存账号</button>
+      <span class="hint spacer">Ctrl / ⌘ + Enter 保存</span>
+      <button class="btn" data-close>取消</button>
+      <button class="btn primary" id="saveAccount">保存并校验</button>
     </div>
   </div>
+</div>
+
+<div class="overlay right" id="drawer" hidden>
+  <aside class="drawer" role="dialog" aria-modal="true" aria-labelledby="drawerTitle">
+    <div class="modal-head">
+      <h3 id="drawerTitle">账号详情</h3>
+      <button class="icon-btn" data-close aria-label="关闭">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 4l8 8M12 4l-8 8"/></svg>
+      </button>
+    </div>
+    <div class="drawer-body" id="drawerBody"></div>
+    <div class="modal-foot" id="drawerFoot"></div>
+  </aside>
 </div>
 
 <div class="overlay" id="logModal" hidden>
   <div class="modal wide" role="dialog" aria-modal="true" aria-labelledby="logTitle">
     <div class="modal-head">
       <h3 id="logTitle">请求详情</h3>
-      <button class="icon-btn" id="closeLogModal" aria-label="关闭">
+      <button class="icon-btn" data-close aria-label="关闭">
         <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 4l8 8M12 4l-8 8"/></svg>
       </button>
     </div>
     <div class="modal-body" id="logDetail"></div>
+    <div class="modal-foot">
+      <span class="hint spacer" id="logPos"></span>
+      <button class="btn" id="logDetPrev" title="上一条（←）">← 上一条</button>
+      <button class="btn" id="logDetNext" title="下一条（→）">下一条 →</button>
+    </div>
   </div>
 </div>
 
-<div id="toasts"></div>
+<div class="overlay front" id="confirmModal" hidden>
+  <div class="modal sm" role="alertdialog" aria-modal="true" aria-labelledby="confirmTitle" aria-describedby="confirmBody">
+    <div class="modal-head"><h3 id="confirmTitle">请确认</h3></div>
+    <div class="modal-body" id="confirmBody"></div>
+    <div class="modal-foot">
+      <button class="btn" id="confirmCancel">取消</button>
+      <button class="btn primary" id="confirmOk">确定</button>
+    </div>
+  </div>
+</div>
+
+<div id="toasts" role="status" aria-live="polite"></div>
 
 <script>
+"use strict";
 var $ = function (id) { return document.getElementById(id); };
 var key = "";
+var view = "accounts";
 var timer = null;
 
-function applyThemeIcon() {
-  var dark = document.documentElement.getAttribute("data-theme") === "dark";
-  $("themeBtn").innerHTML = dark
-    ? '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="8" cy="8" r="3.2"/><path d="M8 1.6v1.4M8 13v1.4M1.6 8H3M13 8h1.4M3.5 3.5l1 1M11.5 11.5l1 1M12.5 3.5l-1 1M4.5 11.5l-1 1"/></svg>'
-    : '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M13.2 9.6A5.6 5.6 0 0 1 6.4 2.8 5.6 5.6 0 1 0 13.2 9.6Z"/></svg>';
-}
+/* ---------- utils ---------- */
 
-$("themeBtn").onclick = function () {
-  var next = document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark";
-  document.documentElement.setAttribute("data-theme", next);
-  localStorage.setItem("flowTheme", next);
-  applyThemeIcon();
+var store = {
+  get: function (k) { try { return localStorage.getItem(k); } catch (_) { return null; } },
+  set: function (k, v) { try { localStorage.setItem(k, v); } catch (_) {} },
+  del: function (k) { try { localStorage.removeItem(k); } catch (_) {} }
 };
 
-function toast(msg, type) {
+var ICON = {
+  refresh: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M13.5 8A5.5 5.5 0 1 1 11.8 4"/><path d="M12 1.5V4.2H9.3"/></svg>',
+  eye: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M1.5 8S4 3.5 8 3.5 14.5 8 14.5 8 12 12.5 8 12.5 1.5 8 1.5 8Z"/><circle cx="8" cy="8" r="2"/></svg>',
+  eyeOff: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2 2l12 12M6.4 4a6 6 0 0 1 1.6-.5c4 0 6.5 4.5 6.5 4.5a11 11 0 0 1-1.9 2.3M4.2 5.4A10.5 10.5 0 0 0 1.5 8S4 12.5 8 12.5a6 6 0 0 0 2.4-.5"/></svg>',
+  sun: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="8" cy="8" r="3.2"/><path d="M8 1.6v1.4M8 13v1.4M1.6 8H3M13 8h1.4M3.5 3.5l1 1M11.5 11.5l1 1M12.5 3.5l-1 1M4.5 11.5l-1 1"/></svg>',
+  moon: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M13.2 9.6A5.6 5.6 0 0 1 6.4 2.8 5.6 5.6 0 1 0 13.2 9.6Z"/></svg>'
+};
+
+function esc(s) {
+  return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) {
+    return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
+  });
+}
+function pad(n) { return n < 10 ? "0" + n : "" + n; }
+function hms(ts) { var d = new Date(ts); return pad(d.getHours()) + ":" + pad(d.getMinutes()) + ":" + pad(d.getSeconds()); }
+function fmt(ts) { return ts ? new Date(ts).toLocaleString("zh-CN", { hour12: false }) : "—"; }
+function fmtShort(ts) { var d = new Date(ts); return pad(d.getMonth() + 1) + "-" + pad(d.getDate()) + " " + hms(ts); }
+function rel(ts) {
+  if (!ts) return "—";
+  var s = Math.max(0, Math.round((Date.now() - ts) / 1000));
+  if (s < 10) return "刚刚";
+  if (s < 60) return s + " 秒前";
+  var m = Math.floor(s / 60);
+  if (m < 60) return m + " 分钟前";
+  var h = Math.floor(m / 60);
+  if (h < 24) return h + " 小时前";
+  var d = Math.floor(h / 24);
+  return d < 30 ? d + " 天前" : fmt(ts);
+}
+function remainShort(ts) {
+  var m = Math.ceil((ts - Date.now()) / 60000);
+  if (m <= 1) return "不到 1 分钟";
+  if (m < 60) return m + " 分钟";
+  return Math.floor(m / 60) + " 小时 " + (m % 60) + " 分";
+}
+function remainExact(ts) {
+  var s = Math.max(0, Math.ceil((ts - Date.now()) / 1000));
+  return s >= 3600 ? Math.floor(s / 3600) + " 小时 " + Math.floor((s % 3600) / 60) + " 分" : Math.floor(s / 60) + ":" + pad(s % 60);
+}
+function humansize(n) {
+  if (!n) return "—";
+  if (n < 1024) return n + " B";
+  if (n < 1024 * 1024) return (n / 1024).toFixed(1) + " KB";
+  return (n / 1024 / 1024).toFixed(2) + " MB";
+}
+function resolutionLabel(value) { return ({ "1k": "1K", "2k": "2K", mixed: "混合" })[value] || "—"; }
+
+function copyText(text) {
+  var done = function () { toast("已复制", "ok"); };
+  var fallback = function () {
+    var ta = document.createElement("textarea");
+    ta.value = text; ta.style.position = "fixed"; ta.style.opacity = "0";
+    document.body.appendChild(ta); ta.select();
+    try { document.execCommand("copy"); done(); } catch (_) { toast("复制失败，请手动选择文本", "bad"); }
+    ta.remove();
+  };
+  if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(done, fallback);
+  else fallback();
+}
+
+function setBusy(btn, on, label) {
+  if (on) {
+    btn._prevDisabled = btn.disabled; btn.disabled = true; btn.classList.add("busy");
+    if (label !== undefined) { btn._prevText = btn.textContent; btn.textContent = label; }
+  } else {
+    btn.classList.remove("busy"); btn.disabled = !!btn._prevDisabled; btn._prevDisabled = false;
+    if (btn._prevText !== undefined) { btn.textContent = btn._prevText; btn._prevText = undefined; }
+  }
+}
+
+/* ---------- toast ---------- */
+
+function toast(msg, type, opts) {
+  var host = $("toasts");
+  while (host.children.length >= 4) host.firstChild.remove();
   var el = document.createElement("div");
   el.className = "toast " + (type || "");
-  el.textContent = msg;
-  $("toasts").appendChild(el);
-  setTimeout(function () { el.classList.add("out"); }, 2600);
-  setTimeout(function () { el.remove(); }, 3200);
+  var text = document.createElement("span");
+  text.className = "toast-msg"; text.textContent = msg;
+  var close = document.createElement("button");
+  close.className = "toast-x"; close.setAttribute("aria-label", "关闭提示"); close.textContent = "×";
+  el.appendChild(text); el.appendChild(close);
+  host.appendChild(el);
+  var ms = (opts && opts.ms) || (type === "bad" ? 6500 : 2600);
+  var t1;
+  function dismiss() { clearTimeout(t1); el.classList.add("out"); setTimeout(function () { el.remove(); }, 300); }
+  function arm() { clearTimeout(t1); t1 = setTimeout(dismiss, ms); }
+  el.addEventListener("mouseenter", function () { clearTimeout(t1); });
+  el.addEventListener("mouseleave", arm);
+  close.onclick = dismiss;
+  arm();
 }
+
+/* ---------- overlays (modal / drawer / confirm) ---------- */
+
+var overlays = [];
+
+function openOverlay(el, opts) {
+  opts = opts || {};
+  var entry = { el: el, opener: document.activeElement, onClose: opts.onClose };
+  overlays.push(entry);
+  el.hidden = false;
+  document.body.classList.add("noscroll");
+  setTimeout(function () {
+    var target = opts.focus || el.querySelector("[data-autofocus]") || el.querySelector("input:not([type=hidden]):not([readonly]), textarea, select, button");
+    if (target && target.focus) target.focus();
+  }, 0);
+  return entry;
+}
+
+function closeOverlay(el) {
+  var idx = -1;
+  overlays.forEach(function (o, i) { if (o.el === el) idx = i; });
+  if (idx < 0) { el.hidden = true; return; }
+  var entry = overlays.splice(idx, 1)[0];
+  el.hidden = true;
+  if (!overlays.length) document.body.classList.remove("noscroll");
+  if (entry.onClose) entry.onClose();
+  var op = entry.opener;
+  if (op && op !== document.body && document.contains(op) && op.offsetParent !== null && op.focus) op.focus();
+}
+
+function closeAllOverlays() {
+  while (overlays.length) closeOverlay(overlays[overlays.length - 1].el);
+}
+
+function trapFocus(e, root) {
+  var nodes = Array.prototype.filter.call(
+    root.querySelectorAll('button:not([disabled]), input:not([disabled]):not([type=hidden]), select:not([disabled]), textarea:not([disabled]), summary, [tabindex]:not([tabindex="-1"])'),
+    function (n) { return n.offsetParent !== null; }
+  );
+  if (!nodes.length) { e.preventDefault(); return; }
+  var first = nodes[0], last = nodes[nodes.length - 1], active = document.activeElement;
+  if (!root.contains(active)) { e.preventDefault(); first.focus(); }
+  else if (e.shiftKey && active === first) { e.preventDefault(); last.focus(); }
+  else if (!e.shiftKey && active === last) { e.preventDefault(); first.focus(); }
+}
+
+function confirmDialog(o) {
+  return new Promise(function (resolve) {
+    var ok = $("confirmOk"), cancel = $("confirmCancel"), done = false;
+    $("confirmTitle").textContent = o.title || "请确认";
+    $("confirmBody").innerHTML = o.html || ("<p>" + esc(o.message || "") + "</p>");
+    ok.textContent = o.okText || "确定";
+    ok.className = "btn " + (o.danger ? "danger-solid" : "primary");
+    cancel.textContent = o.cancelText || "取消";
+    cancel.hidden = o.cancelText === null;
+    ok.onclick = function () { done = true; resolve(true); closeOverlay($("confirmModal")); };
+    cancel.onclick = function () { closeOverlay($("confirmModal")); };
+    openOverlay($("confirmModal"), {
+      focus: (o.danger && !cancel.hidden) ? cancel : ok,
+      onClose: function () { if (!done) { done = true; resolve(false); } }
+    });
+  });
+}
+
+document.addEventListener("click", function (e) {
+  var c = e.target.closest("[data-close]");
+  if (c) { var ov = c.closest(".overlay"); if (ov) closeOverlay(ov); }
+});
+document.addEventListener("mousedown", function (e) {
+  var t = e.target;
+  if (!t.classList || !t.classList.contains("overlay")) return;
+  var top = overlays[overlays.length - 1];
+  if (!top || top.el !== t) return;
+  if (t.id === "modal" && $("cookie").value.trim()) return;
+  closeOverlay(t);
+});
+
+/* ---------- api / auth ---------- */
 
 function api(path, options) {
   options = options || {};
@@ -321,364 +682,777 @@ function api(path, options) {
   if (options.body !== undefined) headers["content-type"] = "application/json";
   return fetch(path, { method: options.method, body: options.body, headers: headers }).then(function (res) {
     return res.json().catch(function () { return {}; }).then(function (body) {
-      if (res.status === 401) { showLogin("密钥已失效，请重新输入", "bad"); throw new Error("unauthorized"); }
-      if (!res.ok) throw new Error((body.error && body.error.message) || body.error || ("HTTP " + res.status));
+      if (res.status === 401) {
+        var err = new Error("unauthorized"); err.code = 401;
+        if (!options.noKick) showLogin("密钥已失效，请重新输入", "bad");
+        throw err;
+      }
+      if (!res.ok) throw new Error((body.error && body.error.message) || (typeof body.error === "string" ? body.error : "") || ("HTTP " + res.status));
       return body;
     });
   });
 }
 
-function showLogin(msg, kind) {
+function setLoginErr(msg) {
+  $("loginErr").textContent = msg || "";
+  $("key").classList.toggle("invalid", !!msg);
+}
+
+function showLogin(msg, kind, keepStored) {
   $("boot").hidden = true;
   $("app").hidden = true;
   $("login").hidden = false;
-  if (msg) toast(msg, kind || "bad");
+  closeAllOverlays();
+  stopTimer();
+  key = "";
+  if (!keepStored) { store.del("flowAdminKey"); try { sessionStorage.removeItem("flowAdminKey"); } catch (_) {} }
+  setLoginErr(kind === "bad" ? msg : "");
+  if (msg && kind !== "bad") toast(msg, kind);
   $("key").value = "";
   $("key").focus();
-  key = "";
-  localStorage.removeItem("flowAdminKey");
-  if (timer) { clearInterval(timer); timer = null; }
 }
 
 function showApp() {
   $("boot").hidden = true;
   $("login").hidden = true;
   $("app").hidden = false;
-  setView("accounts");
-  refresh();
-  if (timer) clearInterval(timer);
-  timer = setInterval(function () {
-    if (!$("app").hidden && document.querySelector('.nav-item.active').getAttribute("data-view") === "accounts") refresh();
-  }, 5000);
+  $("authHint").textContent = store.get("flowAdminKey") ? "密钥已保存在此设备（长期）" : "密钥仅在本次浏览器会话内有效";
+  applyHash();
+  startTimer();
 }
 
 function login() {
   var candidate = $("key").value.trim();
-  if (!candidate) { toast("请输入密钥", "bad"); return; }
+  if (!candidate) { setLoginErr("请输入密钥"); $("key").focus(); return; }
   key = candidate;
-  $("loginBtn").disabled = true;
-  toast("校验中…");
-  api("/admin/api/accounts").then(function () {
-    localStorage.setItem("flowAdminKey", key);
+  setLoginErr("");
+  var btn = $("loginBtn");
+  setBusy(btn, true, "校验中…");
+  api("/admin/api/accounts", { noKick: true }).then(function () {
+    var remember = $("remember").checked;
+    store.set("flowRemember", remember ? "1" : "0");
+    if (remember) { store.set("flowAdminKey", key); try { sessionStorage.removeItem("flowAdminKey"); } catch (_) {} }
+    else { store.del("flowAdminKey"); try { sessionStorage.setItem("flowAdminKey", key); } catch (_) {} }
     showApp();
   }).catch(function (e) {
-    if (e.message !== "unauthorized") toast(e.message, "bad");
-  }).then(function () { $("loginBtn").disabled = false; });
+    key = "";
+    setLoginErr(e.code === 401 ? "密钥不正确" : "连接失败：" + e.message);
+    $("key").focus(); $("key").select();
+  }).then(function () { setBusy(btn, false); });
 }
 
-function fmt(ts) {
-  if (!ts) return "—";
-  return new Date(ts).toLocaleString("zh-CN", { hour12: false });
-}
+$("loginForm").addEventListener("submit", function (e) { e.preventDefault(); login(); });
+$("key").addEventListener("input", function () { if ($("loginErr").textContent) setLoginErr(""); });
+$("pwToggle").onclick = function () {
+  var show = $("key").type === "password";
+  $("key").type = show ? "text" : "password";
+  $("pwToggle").innerHTML = show ? ICON.eyeOff : ICON.eye;
+  $("pwToggle").setAttribute("aria-pressed", show ? "true" : "false");
+  $("pwToggle").setAttribute("aria-label", show ? "隐藏密钥" : "显示密钥");
+  $("key").focus();
+};
+$("pwToggle").innerHTML = ICON.eye;
+$("logout").onclick = $("logout2").onclick = function () { showLogin("已退出", "ok"); };
 
-function esc(s) {
-  return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) {
-    return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
+/* ---------- theme ---------- */
+
+function themeMode() { var m = store.get("flowTheme"); return m === "dark" || m === "light" ? m : "system"; }
+function applyThemeIcon() {
+  var dark = document.documentElement.getAttribute("data-theme") === "dark";
+  $("themeBtn").innerHTML = dark ? ICON.sun : ICON.moon;
+  Array.prototype.forEach.call(document.querySelectorAll("#themeSeg button"), function (b) {
+    b.setAttribute("aria-pressed", b.getAttribute("data-mode") === themeMode() ? "true" : "false");
+  });
+}
+function setThemeMode(m) {
+  if (m === "system") store.del("flowTheme"); else store.set("flowTheme", m);
+  window.__applyTheme();
+}
+window.__onTheme = applyThemeIcon;
+$("themeBtn").onclick = function () {
+  setThemeMode(document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark");
+};
+$("themeSeg").addEventListener("click", function (e) {
+  var b = e.target.closest("button[data-mode]");
+  if (b) setThemeMode(b.getAttribute("data-mode"));
+});
+
+/* ---------- table helpers ---------- */
+
+function reconcile(tbody, cache, items, o) {
+  if (tbody._special) {
+    tbody.innerHTML = ""; tbody._special = false;
+    Object.keys(cache).forEach(function (k) { delete cache[k]; });
+  }
+  var ids = {};
+  items.forEach(function (item) { ids[o.id(item)] = true; });
+  Object.keys(cache).forEach(function (id) {
+    if (!ids[id]) { cache[id].tr.remove(); delete cache[id]; }
+  });
+  items.forEach(function (item, i) {
+    var id = o.id(item);
+    var c = cache[id];
+    if (!c) {
+      var tr = document.createElement("tr");
+      tr.className = "rw";
+      tr.setAttribute("data-id", id);
+      c = cache[id] = { tr: tr, sig: null };
+    }
+    var sig = o.sig(item);
+    if (c.sig !== sig) {
+      c.tr.innerHTML = o.html(item);
+      c.sig = sig;
+    }
+    // Selection is synced in place so toggling a checkbox never rebuilds the row (keeps keyboard focus).
+    var picked = !!o.selected(item);
+    c.tr.classList.toggle("sel", picked);
+    var cb = c.tr.querySelector('input[data-act="pick"]');
+    if (cb && cb.checked !== picked) cb.checked = picked;
+    var cur = tbody.children[i];
+    if (cur !== c.tr) tbody.insertBefore(c.tr, cur || null);
   });
 }
 
-function statusOf(a) {
-  if (a.disabled) return { cls: "off", text: "已停用" };
-  if (a.authFailed) return { cls: "bad", text: "登录失效" };
-  if (Object.keys(a.cooldownUntil || {}).length) return { cls: "warn", text: "冷却中" };
-  return { cls: "ok", text: "正常" };
+function setSpecial(tbody, cache, html) {
+  tbody._special = true;
+  Object.keys(cache).forEach(function (k) { delete cache[k]; });
+  tbody.innerHTML = html;
+}
+
+function skeletonRows(n) {
+  var h = "";
+  for (var i = 0; i < n; i++) h += '<tr><td colspan="8"><div class="skel"></div></td></tr>';
+  return h;
 }
 
 /* ---------- accounts ---------- */
 
-var accState = { page: 1, size: 10, items: [], selected: {} };
+var accState = {
+  page: 1, size: parseInt(store.get("flowAccSize"), 10) || 10,
+  items: [], selected: {}, status: "all", q: "", loaded: false, token: 0
+};
+var accCache = {};
+var lastAccList = [];
 
-function accPageCount() {
-  return Math.max(1, Math.ceil(accState.items.length / accState.size));
+function accById(id) {
+  for (var i = 0; i < accState.items.length; i++) if (accState.items[i].id === id) return accState.items[i];
+  return null;
 }
 
-function selectedAccIds() {
-  return Object.keys(accState.selected);
+function cooldowns(a) {
+  var now = Date.now(), map = a.cooldownUntil || {};
+  return Object.keys(map).filter(function (k) { return map[k] > now; })
+    .map(function (k) { return { model: k, until: map[k] }; })
+    .sort(function (x, y) { return y.until - x.until; });
 }
 
-function syncAccSelection() {
-  var ids = selectedAccIds();
-  var start = (accState.page - 1) * accState.size;
-  var pageLen = Math.max(0, Math.min(accState.size, accState.items.length - start));
-  var all = pageLen > 0 && ids.length === pageLen;
-  $("accAllCheck").checked = all;
-  $("accSelectAll").textContent = all ? "取消选择" : "全选";
-  $("accDeleteSel").disabled = ids.length === 0;
-  $("accDeleteSel").textContent = ids.length ? "删除所选 (" + ids.length + ")" : "删除所选";
+function statusOf(a) {
+  if (a.disabled) return { key: "off", cls: "off", text: "已停用" };
+  if (a.authFailed) return { key: "bad", cls: "bad", text: "登录失效" };
+  if (cooldowns(a).length) return { key: "cool", cls: "warn", text: "冷却中" };
+  return { key: "ok", cls: "ok", text: "正常" };
 }
 
-function renderAccounts() {
-  var pages = accPageCount();
-  if (accState.page > pages) accState.page = pages;
-  var start = (accState.page - 1) * accState.size;
-  var pageItems = accState.items.slice(start, start + accState.size);
-
-  if (!accState.items.length) {
-    $("rows").innerHTML = '<tr><td colspan="8" class="empty">还没有账号</td></tr>';
-  } else {
-    var html = "";
-    pageItems.forEach(function (a) {
-      var s = statusOf(a);
-      html += '<tr>'
-        + '<td><input type="checkbox" data-accpick="' + esc(a.id) + '"' + (accState.selected[a.id] ? " checked" : "") + '></td>'
-        + '<td class="mono">' + esc(a.id) + '</td>'
-        + '<td><span class="status"><span class="dot ' + s.cls + '"></span>' + s.text + '</span></td>'
-        + '<td class="num">' + a.cookies + '</td>'
-        + '<td class="num"><span class="ok-text">' + a.success + '</span> / <span class="bad-text">' + a.failure + '</span></td>'
-        + '<td><div class="err">' + (a.lastError ? esc(a.lastError) : '<span class="muted">—</span>') + '</div>'
-        + '<div class="muted" style="font-size:11px">成功 ' + fmt(a.lastSuccessAt) + ' · 失败 ' + fmt(a.lastFailureAt) + '</div></td>'
-        + '<td class="num">' + a.inflight + '</td>'
-        + '<td><div class="actions">'
-        + '<button class="text-btn" data-toggle="' + esc(a.id) + '" data-disabled="' + (a.disabled ? "0" : "1") + '">' + (a.disabled ? "启用" : "停用") + '</button>'
-        + '<button class="text-btn danger" data-del="' + esc(a.id) + '">删除</button>'
-        + '</div></td></tr>';
-    });
-    $("rows").innerHTML = html;
-
-    Array.prototype.forEach.call(document.querySelectorAll("[data-accpick]"), function (b) {
-      b.onchange = function () {
-        var id = b.getAttribute("data-accpick");
-        if (b.checked) accState.selected[id] = true; else delete accState.selected[id];
-        syncAccSelection();
-      };
-    });
-    Array.prototype.forEach.call(document.querySelectorAll("[data-del]"), function (b) {
-      b.onclick = function () {
-        var id = b.getAttribute("data-del");
-        deleteAccounts([id], "删除账号 " + id + "？");
-      };
-    });
-    Array.prototype.forEach.call(document.querySelectorAll("[data-toggle]"), function (b) {
-      b.onclick = function () {
-        var id = b.getAttribute("data-toggle");
-        var disabled = b.getAttribute("data-disabled") === "1";
-        api("/admin/api/accounts/" + encodeURIComponent(id), { method: "PATCH", body: JSON.stringify({ disabled: disabled }) })
-          .then(function () { toast((disabled ? "已停用 " : "已启用 ") + id, "ok"); refresh(); })
-          .catch(function (e) { if (e.message !== "unauthorized") toast("操作失败：" + e.message, "bad"); });
-      };
-    });
-  }
-
-  $("accMeta").textContent = "第 " + accState.page + "/" + pages + " 页，共 " + accState.items.length + " 条";
-  $("accPrev").disabled = accState.page <= 1;
-  $("accNext").disabled = accState.page >= pages;
-  syncAccSelection();
+function cookieRefreshText(a) {
+  if (!a.lastCookieRefreshAt) return null;
+  var r = a.lastCookieRefreshResult;
+  if (r === "success") return { cls: "ok-text", text: "✓ 已刷新" };
+  if (r === "auth_required") return { cls: "bad-text", text: "需重新登录" };
+  if (r === "error") return { cls: "warn-text", text: "刷新出错" };
+  return { cls: "muted", text: "已记录" };
 }
 
-function deleteAccounts(ids, question) {
-  if (!ids.length) return;
-  if (!confirm(question)) return;
-  api("/admin/api/accounts", { method: "DELETE", body: JSON.stringify({ ids: ids }) })
-    .then(function (res) { toast("已删除 " + res.removed + " 个账号", "ok"); accState.selected = {}; refresh(); })
-    .catch(function (e) { if (e.message !== "unauthorized") toast("删除失败：" + e.message, "bad"); });
-}
-
-function refresh() {
-  if (!key) return;
-  api("/admin/api/accounts").then(function (res) {
-    accState.items = res.data || [];
-    var pages = accPageCount();
-    if (accState.page > pages) accState.page = pages;
-    Object.keys(accState.selected).forEach(function (id) {
-      var found = false;
-      accState.items.forEach(function (a) { if (a.id === id) found = true; });
-      if (!found) delete accState.selected[id];
-    });
-    renderAccounts();
-  }).catch(function (e) {
-    if (e.message !== "unauthorized") $("rows").innerHTML = '<tr><td colspan="8" class="empty err">' + esc(e.message) + '</td></tr>';
+function filteredAccounts() {
+  var q = accState.q.trim().toLowerCase();
+  return accState.items.filter(function (a) {
+    if (accState.status !== "all" && statusOf(a).key !== accState.status) return false;
+    if (q && String(a.id).toLowerCase().indexOf(q) < 0 && String(a.email || "").toLowerCase().indexOf(q) < 0) return false;
+    return true;
   });
 }
 
-$("accRefresh").onclick = function () { refresh(); toast("已刷新"); };
-$("accExport").onclick = function () {
-  var button = $("accExport");
-  button.disabled = true;
-  fetch("/admin/api/accounts/export", { headers: { authorization: "Bearer " + key } }).then(function (res) {
-    if (res.status === 401) { showLogin("密钥已失效，请重新输入", "bad"); throw new Error("unauthorized"); }
-    if (!res.ok) return res.json().catch(function () { return {}; }).then(function (body) {
-      throw new Error((body.error && body.error.message) || "HTTP " + res.status);
+function selectedAccIds() { return Object.keys(accState.selected); }
+
+function accRowHtml(a) {
+  var s = statusOf(a), cd = cooldowns(a), id = esc(a.id);
+  var total = a.success + a.failure;
+  var rate = total ? Math.round(a.success / total * 100) : null;
+  var cr = cookieRefreshText(a);
+  var statusSub = "";
+  if (cd.length) statusSub = '<div class="sub" title="' + esc(cd.map(function (c) { return c.model + "：剩余 " + remainExact(c.until); }).join("\n")) + '">剩余约 ' + remainShort(cd[0].until) + '</div>';
+  else if (a.authFailed && !a.disabled) statusSub = '<div class="sub warn-text">需更新 Cookie</div>';
+  var errCell;
+  if (a.lastError) errCell = '<span class="err-line" title="' + esc(a.lastError) + '">' + esc(a.lastError) + '</span><div class="sub" title="' + esc(fmt(a.lastFailureAt)) + '">失败于 ' + rel(a.lastFailureAt) + '</div>';
+  else if (a.lastSuccessAt) errCell = '<span class="muted">—</span><div class="sub" title="' + esc(fmt(a.lastSuccessAt)) + '">最近成功 ' + rel(a.lastSuccessAt) + '</div>';
+  else errCell = '<span class="muted">—</span>';
+  return '<td class="sel-cell"><input type="checkbox" data-act="pick" data-id="' + id + '" aria-label="选择 ' + id + '"' + (accState.selected[a.id] ? " checked" : "") + '></td>'
+    + '<td><button class="id-btn" data-act="detail" data-id="' + id + '" title="查看详情">' + id + '</button>' + (a.email ? '<div class="sub clip" title="' + esc(a.email) + '">' + esc(a.email) + '</div>' : '') + '</td>'
+    + '<td data-label="状态"><div class="nw"><span class="status"><span class="dot ' + s.cls + '"></span>' + s.text + '</span>' + statusSub + '</div></td>'
+    + '<td data-label="Cookie"><div class="nw" title="共 ' + a.cookies + ' 个 Cookie">' + (cr ? '<span class="' + cr.cls + '">' + cr.text + '</span><div class="sub" title="' + esc(fmt(a.lastCookieRefreshAt)) + '">' + rel(a.lastCookieRefreshAt) + '</div>' : '<span class="muted">—</span>') + '</div></td>'
+    + '<td class="num" data-label="成功/失败"><div><span class="ok-text">' + a.success + '</span> / <span class="bad-text">' + a.failure + '</span>'
+    + (rate === null ? "" : '<span class="rate" title="成功率 ' + rate + '%"><i style="width:' + rate + '%"></i></span>') + '</div></td>'
+    + '<td data-label="最近错误"><div>' + errCell + '</div></td>'
+    + '<td class="num" data-label="在途">' + a.inflight + '</td>'
+    + '<td class="act-cell"><div class="actions">'
+    + '<button class="text-btn' + (a.authFailed && !a.disabled ? ' accent' : '') + '" data-act="update" data-id="' + id + '">更新 Cookie</button>'
+    + '<button class="text-btn" data-act="toggle" data-id="' + id + '" data-disabled="' + (a.disabled ? "0" : "1") + '">' + (a.disabled ? "启用" : "停用") + '</button>'
+    + '<button class="text-btn danger" data-act="del" data-id="' + id + '">删除</button>'
+    + '</div></td>';
+}
+
+function renderStats() {
+  var c = { all: accState.items.length, ok: 0, cool: 0, bad: 0, off: 0 }, inflight = 0;
+  accState.items.forEach(function (a) { c[statusOf(a).key]++; inflight += a.inflight || 0; });
+  $("statAll").textContent = c.all; $("statOk").textContent = c.ok; $("statCool").textContent = c.cool;
+  $("statBad").textContent = c.bad; $("statOff").textContent = c.off;
+  Array.prototype.forEach.call(document.querySelectorAll("#accStats .stat"), function (b) {
+    b.setAttribute("aria-pressed", b.getAttribute("data-status") === accState.status ? "true" : "false");
+  });
+  return inflight;
+}
+
+function renderAccounts() {
+  var inflight = renderStats();
+  var list = filteredAccounts();
+  lastAccList = list;
+  var pages = Math.max(1, Math.ceil(list.length / accState.size));
+  if (accState.page > pages) accState.page = pages;
+  var start = (accState.page - 1) * accState.size;
+  var pageItems = list.slice(start, start + accState.size);
+  var tbody = $("rows");
+  var bucket = Math.floor(Date.now() / 60000);
+
+  if (!accState.items.length) {
+    setSpecial(tbody, accCache, '<tr><td colspan="8" class="empty">还没有账号<br><button class="btn primary" data-act="add">添加第一个账号</button></td></tr>');
+  } else if (!list.length) {
+    setSpecial(tbody, accCache, '<tr><td colspan="8" class="empty">没有符合条件的账号<br><button class="btn" data-act="clearfilter">清除筛选</button></td></tr>');
+  } else {
+    reconcile(tbody, accCache, pageItems, {
+      id: function (a) { return a.id; },
+      sig: function (a) { return JSON.stringify([a, bucket]); },
+      html: accRowHtml,
+      selected: function (a) { return accState.selected[a.id]; }
     });
-    return res.blob();
-  }).then(function (blob) {
-    var url = URL.createObjectURL(blob);
-    var link = document.createElement("a");
-    link.href = url;
-    link.download = "flow-accounts-" + new Date().toISOString().slice(0, 10) + ".json";
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-    setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
-    toast("账号文件已导出", "ok");
+  }
+  $("accMeta").textContent = "第 " + accState.page + "/" + pages + " 页，共 " + list.length + " 条"
+    + (list.length !== accState.items.length ? "（已筛选，全部 " + accState.items.length + "）" : "")
+    + (inflight ? " · 在途 " + inflight : "");
+  $("accPrev").disabled = accState.page <= 1;
+  $("accNext").disabled = accState.page >= pages;
+  $("accSize").value = String(accState.size);
+  syncAccSelection(pageItems, list);
+}
+
+function syncAccSelection(pageItems, list) {
+  var ids = selectedAccIds();
+  var pageSel = pageItems.filter(function (a) { return accState.selected[a.id]; }).length;
+  var chk = $("accAllCheck");
+  chk.checked = pageItems.length > 0 && pageSel === pageItems.length;
+  chk.indeterminate = pageSel > 0 && pageSel < pageItems.length;
+  $("accBatch").hidden = ids.length === 0;
+  $("batchCount").textContent = "已选 " + ids.length + " 项";
+  var inList = list.filter(function (a) { return accState.selected[a.id]; }).length;
+  var showAll = pageItems.length > 0 && pageSel === pageItems.length && list.length > pageItems.length && inList < list.length;
+  $("batchAll").hidden = !showAll;
+  if (showAll) $("batchAll").textContent = "选中全部 " + list.length + " 项";
+}
+
+function refresh(manual) {
+  if (!key) return Promise.resolve();
+  var token = ++accState.token;
+  var btn = $("accRefresh");
+  if (manual) setBusy(btn, true);
+  return api("/admin/api/accounts").then(function (res) {
+    if (token !== accState.token) return;
+    accState.items = res.data || [];
+    accState.loaded = true;
+    Object.keys(accState.selected).forEach(function (id) { if (!accById(id)) delete accState.selected[id]; });
+    var u = $("accUpdated"); u.className = "muted"; u.textContent = "更新于 " + hms(Date.now());
+    renderAccounts();
   }).catch(function (e) {
-    if (e.message !== "unauthorized") toast("导出失败：" + e.message, "bad");
-  }).then(function () { button.disabled = false; });
+    if (e.message === "unauthorized") return;
+    if (!accState.loaded) {
+      setSpecial($("rows"), accCache, '<tr><td colspan="8" class="empty"><div class="err">加载失败：' + esc(e.message) + '</div><button class="btn" data-act="retry">重试</button></td></tr>');
+    } else {
+      var u = $("accUpdated"); u.className = "bad-text"; u.textContent = "更新失败：" + e.message;
+    }
+    if (manual) toast("刷新失败：" + e.message, "bad");
+  }).then(function () { if (manual) setBusy(btn, false); });
+}
+
+function setAccStatus(status) {
+  accState.status = status; accState.page = 1; accState.selected = {};
+  renderAccounts(); writeHash(false);
+}
+
+function toggleAccounts(ids, disabled) {
+  accState.token++;
+  return Promise.all(ids.map(function (id) {
+    return api("/admin/api/accounts/" + encodeURIComponent(id), { method: "PATCH", body: JSON.stringify({ disabled: disabled }) });
+  })).then(function () {
+    ids.forEach(function (id) { var a = accById(id); if (a) a.disabled = disabled; });
+    renderAccounts();
+    if (drawerId && ids.indexOf(drawerId) >= 0) renderDrawer(accById(drawerId));
+    toast((disabled ? "已停用 " : "已启用 ") + (ids.length === 1 ? ids[0] : ids.length + " 个账号"), "ok");
+    refresh();
+  }).catch(function (e) {
+    if (e.message !== "unauthorized") toast("操作失败：" + e.message, "bad");
+    refresh();
+  });
+}
+
+function deleteAccounts(ids) {
+  if (!ids.length) return;
+  var list = '<ul class="id-list mono">' + ids.slice(0, 8).map(function (id) { return "<li>" + esc(id) + "</li>"; }).join("")
+    + (ids.length > 8 ? '<li class="muted">…另有 ' + (ids.length - 8) + " 个</li>" : "") + "</ul>";
+  confirmDialog({
+    title: ids.length === 1 ? "删除账号" : "删除 " + ids.length + " 个账号",
+    html: "<p>将永久删除以下账号及其 Cookie，此操作无法撤销。建议先导出备份。</p>" + list,
+    okText: "删除", danger: true
+  }).then(function (ok) {
+    if (!ok) return;
+    api("/admin/api/accounts", { method: "DELETE", body: JSON.stringify({ ids: ids }) }).then(function (res) {
+      toast("已删除 " + res.removed + " 个账号", "ok");
+      accState.token++;
+      accState.items = accState.items.filter(function (a) { return ids.indexOf(a.id) < 0; });
+      ids.forEach(function (id) { delete accState.selected[id]; });
+      if (drawerId && ids.indexOf(drawerId) >= 0) closeOverlay($("drawer"));
+      renderAccounts();
+      refresh();
+    }).catch(function (e) { if (e.message !== "unauthorized") toast("删除失败：" + e.message, "bad"); });
+  });
+}
+
+function onAccAction(act, id, el) {
+  if (act === "detail") openAccDrawer(id);
+  else if (act === "update") openAccModal({ id: id });
+  else if (act === "toggle") toggleAccounts([id], el.getAttribute("data-disabled") === "1");
+  else if (act === "del") deleteAccounts([id]);
+  else if (act === "add") openAccModal();
+  else if (act === "retry") refresh(true);
+  else if (act === "clearfilter") { accState.q = ""; $("accSearch").value = ""; setAccStatus("all"); }
+}
+
+$("rows").addEventListener("click", function (e) {
+  var t = e.target.closest("[data-act]");
+  if (t) { if (t.getAttribute("data-act") !== "pick") onAccAction(t.getAttribute("data-act"), t.getAttribute("data-id"), t); return; }
+  var tr = e.target.closest("tr.rw");
+  if (tr && !e.target.closest("input,button,a,.sel-cell")) openAccDrawer(tr.getAttribute("data-id"));
+});
+$("rows").addEventListener("change", function (e) {
+  var t = e.target;
+  if (t.getAttribute("data-act") !== "pick") return;
+  var id = t.getAttribute("data-id");
+  if (t.checked) accState.selected[id] = true; else delete accState.selected[id];
+  renderAccounts();
+});
+$("accAllCheck").onchange = function () {
+  var start = (accState.page - 1) * accState.size;
+  var pageItems = lastAccList.slice(start, start + accState.size);
+  pageItems.forEach(function (a) { if ($("accAllCheck").checked) accState.selected[a.id] = true; else delete accState.selected[a.id]; });
+  renderAccounts();
 };
-$("accImport").onclick = function () { $("accImportFile").click(); };
+$("batchAll").onclick = function () { lastAccList.forEach(function (a) { accState.selected[a.id] = true; }); renderAccounts(); };
+$("batchClear").onclick = function () { accState.selected = {}; renderAccounts(); };
+$("batchEnable").onclick = function () { toggleAccounts(selectedAccIds(), false); };
+$("batchDisable").onclick = function () { toggleAccounts(selectedAccIds(), true); };
+$("batchDelete").onclick = function () { deleteAccounts(selectedAccIds()); };
+$("accRefresh").innerHTML = ICON.refresh;
+$("accRefresh").onclick = function () { refresh(true); };
+$("accPrev").onclick = function () { if (accState.page > 1) { accState.page--; renderAccounts(); writeHash(false); } };
+$("accNext").onclick = function () { accState.page++; renderAccounts(); writeHash(false); };
+$("accSize").onchange = function () {
+  accState.size = parseInt($("accSize").value, 10) || 10; store.set("flowAccSize", String(accState.size));
+  accState.page = 1; renderAccounts(); writeHash(false);
+};
+$("accStats").addEventListener("click", function (e) {
+  var b = e.target.closest(".stat");
+  if (!b) return;
+  var s = b.getAttribute("data-status");
+  setAccStatus(accState.status === s && s !== "all" ? "all" : s);
+});
+var searchTimer = null;
+$("accSearch").addEventListener("input", function () {
+  clearTimeout(searchTimer);
+  searchTimer = setTimeout(function () {
+    accState.q = $("accSearch").value; accState.page = 1; accState.selected = {};
+    renderAccounts(); writeHash(false);
+  }, 150);
+});
+
+/* ---------- more menu / import / export ---------- */
+
+function closeMenu() { $("moreMenu").hidden = true; $("moreBtn").setAttribute("aria-expanded", "false"); }
+$("moreBtn").onclick = function (e) {
+  e.stopPropagation();
+  var open = $("moreMenu").hidden;
+  $("moreMenu").hidden = !open;
+  $("moreBtn").setAttribute("aria-expanded", open ? "true" : "false");
+  if (open) $("accImport").focus();
+};
+document.addEventListener("click", function (e) { if (!e.target.closest(".menu-wrap")) closeMenu(); });
+$("moreMenu").addEventListener("keydown", function (e) {
+  if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+  e.preventDefault();
+  var items = [$("accImport"), $("accExport")], i = items.indexOf(document.activeElement);
+  items[(i + (e.key === "ArrowDown" ? 1 : items.length - 1)) % items.length].focus();
+});
+
+function moreProgress(label) {
+  var btn = $("moreBtn");
+  if (label) { btn.classList.add("busy"); btn.disabled = true; $("moreLabel").textContent = label; }
+  else { btn.classList.remove("busy"); btn.disabled = false; $("moreLabel").textContent = "更多"; }
+}
+
+$("accExport").onclick = function () {
+  closeMenu();
+  confirmDialog({
+    title: "导出账号",
+    html: "<p>导出文件包含所有账号的 <b>Cookie</b>，等同于登录凭据。请妥善保管，不要上传到公开位置或发给他人。</p>",
+    okText: "仍要导出"
+  }).then(function (ok) {
+    if (!ok) return;
+    moreProgress("导出中…");
+    fetch("/admin/api/accounts/export", { headers: { authorization: "Bearer " + key } }).then(function (res) {
+      if (res.status === 401) { showLogin("密钥已失效，请重新输入", "bad"); throw new Error("unauthorized"); }
+      if (!res.ok) return res.json().catch(function () { return {}; }).then(function (body) {
+        throw new Error((body.error && body.error.message) || "HTTP " + res.status);
+      });
+      return res.blob();
+    }).then(function (blob) {
+      var url = URL.createObjectURL(blob);
+      var link = document.createElement("a");
+      link.href = url;
+      link.download = "flow-accounts-" + new Date().toISOString().slice(0, 10) + ".json";
+      document.body.appendChild(link); link.click(); link.remove();
+      setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+      toast("账号文件已导出", "ok");
+    }).catch(function (e) {
+      if (e.message !== "unauthorized") toast("导出失败：" + e.message, "bad");
+    }).then(function () { moreProgress(null); });
+  });
+};
+
+$("accImport").onclick = function () { closeMenu(); $("accImportFile").click(); };
+
+function parseImportFile(text) {
+  var parsed;
+  try { parsed = JSON.parse(text); } catch (_) { throw new Error("JSON 解析失败"); }
+  var accounts = Array.isArray(parsed) ? parsed : parsed && parsed.accounts;
+  if (!Array.isArray(accounts) || !accounts.length) throw new Error("文件中没有账号");
+  var valid = [], invalid = [], seen = {};
+  accounts.forEach(function (acc, i) {
+    var hasId = acc && typeof acc.id === "string" && acc.id.trim();
+    var label = hasId ? acc.id : "第 " + (i + 1) + " 项";
+    if (!hasId) { invalid.push({ label: label, reason: "缺少有效 ID" }); return; }
+    if (!Array.isArray(acc.cookies) || !acc.cookies.length) { invalid.push({ label: label, reason: "没有 Cookie" }); return; }
+    if (seen[acc.id]) { invalid.push({ label: label, reason: "文件内 ID 重复" }); return; }
+    seen[acc.id] = true; valid.push(acc);
+  });
+  return { valid: valid, invalid: invalid };
+}
+
+function runImport(accounts) {
+  var succeeded = [], failed = [], chain = Promise.resolve();
+  accounts.forEach(function (account, index) {
+    chain = chain.then(function () {
+      moreProgress("导入 " + (index + 1) + "/" + accounts.length);
+      var body = { id: account.id, cookies: account.cookies };
+      if (typeof account.email === "string") body.email = account.email;
+      if (typeof account.disabled === "boolean") body.disabled = account.disabled;
+      if (account.lastCookieRefreshAt != null) body.lastCookieRefreshAt = account.lastCookieRefreshAt;
+      if (account.lastCookieRefreshResult != null) body.lastCookieRefreshResult = account.lastCookieRefreshResult;
+      return api("/admin/api/accounts", { method: "POST", body: JSON.stringify(body) })
+        .then(function () { succeeded.push(account.id); })
+        .catch(function (e) {
+          if (e.message === "unauthorized") throw e;
+          failed.push({ label: account.id, reason: e.message });
+        });
+    });
+  });
+  return chain.then(function () {
+    refresh();
+    if (!failed.length) { toast("已导入并校验 " + succeeded.length + " 个账号", "ok"); return; }
+    var rows = failed.map(function (f) { return "<li><span class=\"mono\">" + esc(f.label) + "</span>：<span class=\"bad-text\">" + esc(f.reason) + "</span></li>"; }).join("");
+    return confirmDialog({
+      title: "导入完成", okText: "知道了", cancelText: null,
+      html: "<p>成功 <b class=\"ok-text\">" + succeeded.length + "</b> 个，失败 <b class=\"bad-text\">" + failed.length + "</b> 个：</p><ul class=\"plain\">" + rows + "</ul>"
+    });
+  }).catch(function (e) {
+    if (e.message !== "unauthorized") toast("导入失败：" + e.message, "bad");
+  }).then(function () { moreProgress(null); });
+}
+
 $("accImportFile").onchange = function () {
   var input = $("accImportFile");
   var file = input.files && input.files[0];
   input.value = "";
   if (!file) return;
-  file.text().then(function (text) {
-    var parsed;
-    try { parsed = JSON.parse(text); } catch (_) { throw new Error("JSON 解析失败"); }
-    var accounts = Array.isArray(parsed) ? parsed : parsed && parsed.accounts;
-    if (!Array.isArray(accounts) || !accounts.length) throw new Error("文件中没有账号");
-    var ids = {};
-    accounts.forEach(function (account) {
-      if (!account || typeof account.id !== "string" || !account.id.trim()) throw new Error("账号缺少有效 ID");
-      if (!Array.isArray(account.cookies) || !account.cookies.length) throw new Error("账号 " + account.id + " 没有 Cookie");
-      if (ids[account.id]) throw new Error("文件中存在重复账号 ID：" + account.id);
-      ids[account.id] = true;
+  file.text().then(parseImportFile).then(function (plan) {
+    if (!plan.valid.length) {
+      var why = plan.invalid.slice(0, 5).map(function (x) { return x.label + "：" + x.reason; }).join("；");
+      throw new Error("没有可导入的账号。" + why);
+    }
+    var overwrite = plan.valid.filter(function (a) { return accById(a.id); });
+    var html = "<p>文件中可导入 <b>" + plan.valid.length + "</b> 个账号：</p><ul class=\"plain\">"
+      + "<li>新增 <b>" + (plan.valid.length - overwrite.length) + "</b> 个</li>"
+      + "<li>覆盖已有 <b>" + overwrite.length + "</b> 个" + (overwrite.length ? "：<span class=\"mono\">" + esc(overwrite.slice(0, 6).map(function (a) { return a.id; }).join("、")) + (overwrite.length > 6 ? " 等" : "") + "</span>" : "") + "</li>"
+      + (plan.invalid.length ? "<li class=\"bad-text\">跳过无效项 " + plan.invalid.length + " 个：" + esc(plan.invalid.slice(0, 4).map(function (x) { return x.label + "（" + x.reason + "）"; }).join("、")) + (plan.invalid.length > 4 ? " 等" : "") + "</li>" : "")
+      + "</ul><p class=\"hint\">每个账号都会向 Google 校验 Cookie，耗时可能较长，请勿关闭页面。</p>";
+    return confirmDialog({ title: "导入账号", html: html, okText: "开始导入（" + plan.valid.length + "）" }).then(function (ok) {
+      if (ok) return runImport(plan.valid);
     });
-    return accounts;
-  }).then(function (accounts) {
-    if (!accounts) return;
-    var button = $("accImport");
-    var succeeded = [];
-    var failed = [];
-    button.disabled = true;
-    var chain = Promise.resolve();
-    accounts.forEach(function (account, index) {
-      chain = chain.then(function () {
-        button.textContent = "导入 " + (index + 1) + "/" + accounts.length;
-        var body = { id: account.id, cookies: account.cookies };
-        if (typeof account.email === "string") body.email = account.email;
-        if (typeof account.disabled === "boolean") body.disabled = account.disabled;
-        if (account.lastCookieRefreshAt != null) body.lastCookieRefreshAt = account.lastCookieRefreshAt;
-        if (account.lastCookieRefreshResult != null) body.lastCookieRefreshResult = account.lastCookieRefreshResult;
-        return api("/admin/api/accounts", { method: "POST", body: JSON.stringify(body) })
-          .then(function () { succeeded.push(account.id); })
-          .catch(function (e) {
-            if (e.message === "unauthorized") throw e;
-            failed.push({ id: account.id, error: e.message });
-          });
-      });
+  }).catch(function (e) { toast("导入失败：" + e.message, "bad"); });
+};
+
+/* ---------- account modal ---------- */
+
+var modalMode = "add";
+var KEY_COOKIES = ["SID", "SAPISID", "OSID", "__Secure-OSID", "LSID"];
+
+function openAccModal(opts) {
+  opts = opts || {};
+  modalMode = opts.id ? "update" : "add";
+  $("modalTitle").textContent = modalMode === "update" ? "更新 Cookie · " + opts.id : "新增账号";
+  $("accId").value = opts.id || "";
+  $("accId").readOnly = modalMode === "update";
+  $("cookie").value = "";
+  updateIdHint();
+  updateCookieAnalysis();
+  openOverlay($("modal"), { focus: modalMode === "update" ? $("cookie") : $("accId") });
+}
+
+function updateIdHint() {
+  var h = $("idHint"), id = $("accId").value.trim();
+  if (modalMode === "update") { h.className = "hint"; h.textContent = "更新会清除冷却与登录失效标记，成功 / 失败统计会保留。"; }
+  else if (id && accById(id)) { h.className = "hint warn"; h.textContent = "该 ID 已存在，保存将用新 Cookie 覆盖原有 Cookie。"; }
+  else { h.className = "hint"; h.textContent = ""; }
+}
+
+function analyzeCookie(text) {
+  text = text.trim();
+  if (!text) return null;
+  var names = [];
+  if (text.charAt(0) === "[" || text.charAt(0) === "{") {
+    var j;
+    try { j = JSON.parse(text); } catch (_) { return { error: "JSON 格式不正确，请检查是否复制完整" }; }
+    if (Array.isArray(j)) {
+      names = j.filter(function (c) { return c && typeof c.name === "string" && typeof c.value === "string" && c.value; }).map(function (c) { return c.name; });
+    } else if (j && typeof j === "object") {
+      if (Array.isArray(j.cookies)) names = j.cookies.filter(function (c) { return c && typeof c.name === "string" && c.value; }).map(function (c) { return c.name; });
+      else names = Object.keys(j).filter(function (k) { return typeof j[k] === "string" && j[k]; });
+    } else return { error: "JSON 内容不是 Cookie 数组或对象" };
+  } else {
+    text.replace(/^\s*cookie\s*:/i, "").trim().split(/;\s*/).forEach(function (part) {
+      var eq = part.indexOf("=");
+      if (eq > 0 && part.slice(eq + 1).trim()) names.push(part.slice(0, eq).trim());
     });
-    return chain.then(function () {
-      refresh();
-      if (!failed.length) toast("已导入并校验 " + succeeded.length + " 个账号", "ok");
-      else {
-        var summary = failed.slice(0, 3).map(function (item) { return item.id + "：" + item.error; }).join("；");
-        toast("导入完成：成功 " + succeeded.length + "，失败 " + failed.length + (summary ? "。" + summary : ""), "bad");
-      }
-    }).finally(function () { button.disabled = false; button.textContent = "导入"; });
+  }
+  return { names: names };
+}
+
+function updateCookieAnalysis() {
+  var r = analyzeCookie($("cookie").value), chips = $("cookieChips"), hint = $("cookieHint");
+  if (!r) { chips.innerHTML = ""; hint.className = "hint"; hint.textContent = "粘贴整行 Cookie 请求头，或 JSON 数组（浏览器扩展导出格式）。"; return; }
+  if (r.error) { chips.innerHTML = ""; hint.className = "hint bad"; hint.textContent = r.error; return; }
+  var set = {};
+  r.names.forEach(function (n) { set[n] = true; });
+  chips.innerHTML = KEY_COOKIES.map(function (k) {
+    return '<span class="chip ' + (set[k] ? "ok" : "miss") + '">' + (set[k] ? "✓ " : "✗ ") + esc(k) + "</span>";
+  }).join("");
+  var missing = KEY_COOKIES.filter(function (k) { return !set[k]; });
+  hint.className = "hint" + (missing.length ? " warn" : "");
+  hint.textContent = "已解析 " + r.names.length + " 个 Cookie" + (missing.length ? "；缺少 " + missing.join("、") + "，保存时可能校验失败" : "，关键项齐全");
+}
+
+function buildAccountBody(id, text) {
+  var body = { id: id };
+  var c = text.charAt(0);
+  if (c === "[") body.cookies = JSON.parse(text);
+  else if (c === "{") {
+    var j = JSON.parse(text);
+    body.cookies = Array.isArray(j.cookies) ? j.cookies : Object.keys(j).filter(function (k) { return typeof j[k] === "string"; }).map(function (k) {
+      return { name: k, value: j[k], domain: (k === "OSID" || k === "__Secure-OSID") ? "flow.google.com" : ".google.com", path: "/" };
+    });
+  } else body.cookie = text;
+  return body;
+}
+
+function doSaveAccount(body) {
+  var btn = $("saveAccount");
+  setBusy(btn, true, "校验中…");
+  api("/admin/api/accounts", { method: "POST", body: JSON.stringify(body) }).then(function () {
+    toast("已保存 " + body.id, "ok");
+    closeOverlay($("modal"));
+    refresh();
   }).catch(function (e) {
-    if (e.message !== "unauthorized") toast("导入失败：" + e.message, "bad");
-  });
-};
-$("accPrev").onclick = function () { if (accState.page > 1) { accState.page--; accState.selected = {}; renderAccounts(); } };
-$("accNext").onclick = function () { if (accState.page < accPageCount()) { accState.page++; accState.selected = {}; renderAccounts(); } };
-$("accAllCheck").onchange = function () {
-  var start = (accState.page - 1) * accState.size;
-  var pageItems = accState.items.slice(start, start + accState.size);
-  if ($("accAllCheck").checked) pageItems.forEach(function (a) { accState.selected[a.id] = true; });
-  else accState.selected = {};
-  renderAccounts();
-};
-$("accSelectAll").onclick = function () {
-  var start = (accState.page - 1) * accState.size;
-  var pageItems = accState.items.slice(start, start + accState.size);
-  if (selectedAccIds().length === pageItems.length) accState.selected = {};
-  else pageItems.forEach(function (a) { accState.selected[a.id] = true; });
-  renderAccounts();
-};
-$("accDeleteSel").onclick = function () { deleteAccounts(selectedAccIds(), "删除所选 " + selectedAccIds().length + " 个账号？"); };
+    if (e.message === "unauthorized") return;
+    var h = $("cookieHint"); h.className = "hint bad"; h.textContent = "保存失败：" + e.message;
+    toast("保存失败：" + e.message, "bad");
+  }).then(function () { setBusy(btn, false); });
+}
+
+function saveAccount() {
+  var id = $("accId").value.trim(), text = $("cookie").value.trim();
+  if (!id) { toast("请填写账号 ID", "bad"); $("accId").focus(); return; }
+  if (!text) { toast("请先粘贴 Cookie", "bad"); $("cookie").focus(); return; }
+  var a = analyzeCookie(text);
+  if (a && a.error) { toast(a.error, "bad"); $("cookie").focus(); return; }
+  var body = buildAccountBody(id, text);
+  if (modalMode === "add" && accById(id)) {
+    confirmDialog({
+      title: "账号已存在",
+      html: "<p>账号 <code>" + esc(id) + "</code> 已存在。继续将用新 Cookie 覆盖原有 Cookie，统计数据会保留。</p>",
+      okText: "覆盖保存"
+    }).then(function (ok) { if (ok) doSaveAccount(body); });
+  } else doSaveAccount(body);
+}
+
+$("openModal").onclick = function () { openAccModal(); };
+$("saveAccount").onclick = saveAccount;
+$("accId").addEventListener("input", updateIdHint);
+$("cookie").addEventListener("input", updateCookieAnalysis);
+
+/* ---------- account drawer ---------- */
+
+var drawerId = null;
+
+function openAccDrawer(id) {
+  var a = accById(id);
+  if (!a) return;
+  drawerId = id;
+  renderDrawer(a);
+  openOverlay($("drawer"), { onClose: function () { drawerId = null; } });
+}
+
+function renderDrawer(a) {
+  if (!a) return;
+  var s = statusOf(a), cd = cooldowns(a), total = a.success + a.failure, cr = cookieRefreshText(a);
+  var html = '<dl class="kv">'
+    + '<dt>账号 ID</dt><dd class="mono">' + esc(a.id) + '</dd>'
+    + (a.email ? '<dt>邮箱</dt><dd>' + esc(a.email) + '</dd>' : '')
+    + '<dt>状态</dt><dd><span class="status"><span class="dot ' + s.cls + '"></span>' + s.text + '</span></dd>'
+    + (cd.length ? '<dt>冷却</dt><dd>' + cd.map(function (c) { return '<div><code>' + esc(c.model) + '</code> 剩余 ' + remainExact(c.until) + '</div>'; }).join("") + '</dd>' : '')
+    + '<dt>在途</dt><dd class="num">' + a.inflight + '</dd>'
+    + '<dt>成功/失败</dt><dd class="num"><span class="ok-text">' + a.success + '</span> / <span class="bad-text">' + a.failure + '</span>'
+    + (total ? ' <span class="muted">· 成功率 ' + Math.round(a.success / total * 100) + '%</span>' : '') + '</dd>'
+    + '<dt>Cookie</dt><dd>共 ' + a.cookies + ' 个'
+    + (cr ? ' · <span class="' + cr.cls + '">' + cr.text + '</span> <span class="muted" title="' + esc(fmt(a.lastCookieRefreshAt)) + '">' + rel(a.lastCookieRefreshAt) + '</span>' : ' <span class="muted">· 暂无刷新记录</span>') + '</dd>'
+    + '<dt>最近成功</dt><dd>' + (a.lastSuccessAt ? fmt(a.lastSuccessAt) + ' <span class="muted">· ' + rel(a.lastSuccessAt) + '</span>' : '—') + '</dd>'
+    + '<dt>最近失败</dt><dd>' + (a.lastFailureAt ? fmt(a.lastFailureAt) + ' <span class="muted">· ' + rel(a.lastFailureAt) + '</span>' : '—') + '</dd>'
+    + (a.lastError ? '<dt>最近错误</dt><dd><div class="full err">' + esc(a.lastError) + '</div><button class="text-btn copy" data-copy="error">复制错误</button></dd>' : '')
+    + '</dl>';
+  $("drawerBody").innerHTML = html;
+  $("drawerFoot").innerHTML = '<button class="btn danger" data-dact="del">删除</button><span class="spacer"></span>'
+    + '<button class="btn" data-dact="toggle" data-disabled="' + (a.disabled ? "0" : "1") + '">' + (a.disabled ? "启用" : "停用") + '</button>'
+    + '<button class="btn ' + (a.authFailed && !a.disabled ? "primary" : "") + '" data-dact="update">更新 Cookie</button>';
+}
+
+$("drawer").addEventListener("click", function (e) {
+  var a = accById(drawerId);
+  if (!a) return;
+  var cp = e.target.closest("[data-copy]");
+  if (cp) { copyText(String(a.lastError || "")); return; }
+  var b = e.target.closest("[data-dact]");
+  if (!b) return;
+  var act = b.getAttribute("data-dact");
+  if (act === "update") { closeOverlay($("drawer")); openAccModal({ id: a.id }); }
+  else if (act === "toggle") toggleAccounts([a.id], b.getAttribute("data-disabled") === "1");
+  else if (act === "del") deleteAccounts([a.id]);
+});
 
 /* ---------- logs ---------- */
 
-var logs = { page: 1, size: 20, pages: 1, total: 0, items: [], selected: {} };
+var logs = { page: 1, size: parseInt(store.get("flowLogSize"), 10) || 20, pages: 1, total: 0, items: [], selected: {}, loaded: false, token: 0 };
+var logCache = {};
+var logIdx = -1;
 
-function humansize(n) {
-  if (!n) return "—";
-  if (n < 1024) return n + " B";
-  if (n < 1024 * 1024) return (n / 1024).toFixed(1) + " KB";
-  return (n / 1024 / 1024).toFixed(2) + " MB";
-}
+function selectedLogIds() { return Object.keys(logs.selected); }
 
-function resolutionLabel(value) {
-  return ({ "1k": "1K", "2k": "2K", mixed: "混合" })[value] || "—";
-}
-
-function loadLogs(page) {
-  api("/admin/api/logs?page=" + (page || 1) + "&size=" + logs.size).then(function (res) {
-    logs.page = res.page; logs.pages = res.pages; logs.total = res.total; logs.items = res.items || [];
-    logs.selected = {};
-    renderLogs();
-  }).catch(function (e) {
-    if (e.message !== "unauthorized") $("logRows").innerHTML = '<tr><td colspan="8" class="empty err">' + esc(e.message) + '</td></tr>';
-  });
+function logRowHtml(l) {
+  var id = esc(l.id);
+  return '<td class="sel-cell"><input type="checkbox" data-act="pick" data-id="' + id + '" aria-label="选择这条日志"' + (logs.selected[l.id] ? " checked" : "") + '></td>'
+    + '<td class="mono" data-label="时间" title="' + esc(fmt(l.at)) + '"><span style="font-size:12px;white-space:nowrap">' + fmtShort(l.at) + '</span></td>'
+    + '<td class="num" data-label="耗时">' + (l.ms / 1000).toFixed(1) + 's</td>'
+    + '<td data-label="状态"><span class="status"><span class="dot ' + (l.ok ? "ok" : "bad") + '"></span>' + (l.ok ? "成功" : "失败") + '</span></td>'
+    + '<td class="mono" data-label="模型" style="font-size:12px"><div class="clip" title="' + esc(l.model + ' · ' + l.aspect) + '">' + esc(l.model) + '<span class="muted"> · ' + esc(l.aspect) + '</span></div></td>'
+    + '<td class="mono" data-label="分辨率">' + resolutionLabel(l.resolution) + '</td>'
+    + '<td data-label="提示词"><div><div class="clip" title="' + esc(l.prompt) + '">' + esc(l.prompt) + '</div>'
+    + (!l.ok && l.error ? '<span class="err-line" title="' + esc(l.error) + '">' + esc(l.error) + '</span>' : '') + '</div></td>'
+    + '<td class="act-cell"><div class="actions">'
+    + '<button class="text-btn" data-act="detail" data-id="' + id + '">详情</button>'
+    + '<button class="text-btn danger" data-act="del" data-id="' + id + '">删除</button></div></td>';
 }
 
 function renderLogs() {
-  if (!logs.items.length) {
-    $("logRows").innerHTML = '<tr><td colspan="8" class="empty">还没有日志</td></tr>';
-  } else {
-    var html = "";
-    logs.items.forEach(function (l) {
-      html += '<tr>'
-        + '<td><input type="checkbox" data-pick="' + esc(l.id) + '"' + (logs.selected[l.id] ? " checked" : "") + '></td>'
-        + '<td class="mono" style="font-size:12px">' + fmt(l.at) + '</td>'
-        + '<td class="num">' + (l.ms / 1000).toFixed(1) + 's</td>'
-        + '<td><span class="status"><span class="dot ' + (l.ok ? "ok" : "bad") + '"></span>' + (l.ok ? "成功" : "失败") + '</span></td>'
-        + '<td class="mono" style="font-size:12px">' + esc(l.model) + '<span class="muted"> · ' + esc(l.aspect) + '</span></td>'
-        + '<td class="mono">' + resolutionLabel(l.resolution) + '</td>'
-        + '<td><div class="clip" title="' + esc(l.prompt) + '">' + esc(l.prompt) + '</div></td>'
-        + '<td><div class="actions">'
-        + '<button class="text-btn" data-detail="' + esc(l.id) + '">查看详情</button>'
-        + '<button class="text-btn danger" data-logdel="' + esc(l.id) + '">删除</button>'
-        + '</div></td></tr>';
-    });
-    $("logRows").innerHTML = html;
-    Array.prototype.forEach.call(document.querySelectorAll("[data-detail]"), function (b) {
-      b.onclick = function () { showLogDetail(b.getAttribute("data-detail")); };
-    });
-    Array.prototype.forEach.call(document.querySelectorAll("[data-logdel]"), function (b) {
-      b.onclick = function () { deleteLogs([b.getAttribute("data-logdel")], "删除这条日志？"); };
-    });
-    Array.prototype.forEach.call(document.querySelectorAll("[data-pick]"), function (b) {
-      b.onchange = function () {
-        var id = b.getAttribute("data-pick");
-        if (b.checked) logs.selected[id] = true; else delete logs.selected[id];
-        syncSelection();
-      };
-    });
-  }
+  var tbody = $("logRows");
+  if (!logs.items.length) setSpecial(tbody, logCache, '<tr><td colspan="8" class="empty">还没有日志</td></tr>');
+  else reconcile(tbody, logCache, logs.items, {
+    id: function (l) { return l.id; },
+    sig: function (l) { return JSON.stringify(l); },
+    html: logRowHtml,
+    selected: function (l) { return logs.selected[l.id]; }
+  });
   $("logMeta").textContent = "第 " + logs.page + "/" + logs.pages + " 页，共 " + logs.total + " 条";
   $("logPrev").disabled = logs.page <= 1;
   $("logNext").disabled = logs.page >= logs.pages;
-  syncSelection();
+  $("logSize").value = String(logs.size);
+  var ids = selectedLogIds();
+  var sel = logs.items.filter(function (l) { return logs.selected[l.id]; }).length;
+  $("logAllCheck").checked = logs.items.length > 0 && sel === logs.items.length;
+  $("logAllCheck").indeterminate = sel > 0 && sel < logs.items.length;
+  $("logBatch").hidden = ids.length === 0;
+  $("logBatchCount").textContent = "已选 " + ids.length + " 项";
 }
 
-function selectedIds() {
-  return Object.keys(logs.selected);
-}
-
-function syncSelection() {
-  var ids = selectedIds();
-  var all = logs.items.length > 0 && ids.length === logs.items.length;
-  $("logAllCheck").checked = all;
-  $("logSelectAll").textContent = all ? "取消选择" : "全选";
-  $("logDeleteSel").disabled = ids.length === 0;
-  $("logDeleteSel").textContent = ids.length ? "删除所选 (" + ids.length + ")" : "删除所选";
-}
-
-function deleteLogs(ids, question) {
-  if (!ids.length) return;
-  if (!confirm(question)) return;
-  api("/admin/api/logs", { method: "DELETE", body: JSON.stringify({ ids: ids }) }).then(function (res) {
-    toast("已删除 " + res.removed + " 条日志", "ok");
-    logs.selected = {};
-    loadLogs(logs.page);
+function loadLogs(page, manual) {
+  if (!key) return Promise.resolve();
+  var token = ++logs.token, btn = $("logRefresh");
+  if (manual) setBusy(btn, true);
+  return api("/admin/api/logs?page=" + (page || 1) + "&size=" + logs.size).then(function (res) {
+    if (token !== logs.token) return;
+    if (res.page !== logs.page) logs.selected = {};
+    logs.page = res.page; logs.pages = res.pages; logs.total = res.total; logs.items = res.items || [];
+    logs.loaded = true;
+    var present = {};
+    logs.items.forEach(function (l) { present[l.id] = true; });
+    Object.keys(logs.selected).forEach(function (id) { if (!present[id]) delete logs.selected[id]; });
+    var u = $("logUpdated"); u.className = "muted"; u.textContent = "更新于 " + hms(Date.now());
+    renderLogs();
   }).catch(function (e) {
-    if (e.message !== "unauthorized") toast("删除失败：" + e.message, "bad");
+    if (e.message === "unauthorized") return;
+    if (!logs.loaded) setSpecial($("logRows"), logCache, '<tr><td colspan="8" class="empty"><div class="err">加载失败：' + esc(e.message) + '</div><button class="btn" data-act="retry">重试</button></td></tr>');
+    else { var u = $("logUpdated"); u.className = "bad-text"; u.textContent = "更新失败：" + e.message; }
+    if (manual) toast("刷新失败：" + e.message, "bad");
+  }).then(function () { if (manual) setBusy(btn, false); });
+}
+
+function deleteLogs(ids) {
+  if (!ids.length) return;
+  confirmDialog({
+    title: ids.length === 1 ? "删除日志" : "删除 " + ids.length + " 条日志",
+    html: "<p>" + (ids.length === 1 ? "确定删除这条日志？" : "确定删除所选的 " + ids.length + " 条日志？") + "此操作无法撤销。</p>",
+    okText: "删除", danger: true
+  }).then(function (ok) {
+    if (!ok) return;
+    api("/admin/api/logs", { method: "DELETE", body: JSON.stringify({ ids: ids }) }).then(function (res) {
+      toast("已删除 " + res.removed + " 条日志", "ok");
+      ids.forEach(function (id) { delete logs.selected[id]; });
+      loadLogs(logs.page);
+    }).catch(function (e) { if (e.message !== "unauthorized") toast("删除失败：" + e.message, "bad"); });
   });
 }
 
 function showLogDetail(id) {
-  var l = null;
-  logs.items.forEach(function (x) { if (x.id === id) l = x; });
+  logIdx = -1;
+  logs.items.forEach(function (x, i) { if (x.id === id) logIdx = i; });
+  if (logIdx < 0) return;
+  renderLogDetail();
+  if ($("logModal").hidden) openOverlay($("logModal"), { focus: $("logDetNext") });
+}
+
+function renderLogDetail() {
+  var l = logs.items[logIdx];
   if (!l) return;
   $("logDetail").innerHTML = '<dl class="kv">'
     + '<dt>时间</dt><dd class="mono">' + fmt(l.at) + '</dd>'
@@ -692,96 +1466,184 @@ function showLogDetail(id) {
     + '<dt>账号</dt><dd class="mono">' + esc(l.account || "—") + '</dd>'
     + '<dt>格式</dt><dd class="mono">' + esc(l.format || "—") + '</dd>'
     + '<dt>大小</dt><dd class="num">' + humansize(l.bytes) + '</dd>'
-    + '<dt>提示词</dt><dd><div class="full">' + esc(l.prompt) + '</div></dd>'
-    + (l.error ? '<dt>错误</dt><dd class="err">' + esc(l.error) + '</dd>' : '')
+    + '<dt>提示词</dt><dd><div class="full">' + esc(l.prompt) + '</div><button class="text-btn copy" data-copy="prompt">复制提示词</button></dd>'
+    + (l.error ? '<dt>错误</dt><dd><div class="full err">' + esc(l.error) + '</div><button class="text-btn copy" data-copy="error">复制错误</button></dd>' : '')
     + '</dl>';
-  $("logModal").hidden = false;
+  $("logDetPrev").disabled = logIdx <= 0;
+  $("logDetNext").disabled = logIdx >= logs.items.length - 1;
+  $("logPos").textContent = "本页第 " + (logIdx + 1) + " / " + logs.items.length + " 条";
 }
 
-/* ---------- view / nav ---------- */
+function stepLog(d) {
+  var n = logIdx + d;
+  if (n < 0 || n >= logs.items.length) return;
+  logIdx = n;
+  renderLogDetail();
+}
 
-function setView(view) {
+$("logDetPrev").onclick = function () { stepLog(-1); };
+$("logDetNext").onclick = function () { stepLog(1); };
+$("logDetail").addEventListener("click", function (e) {
+  var b = e.target.closest("[data-copy]");
+  var l = logs.items[logIdx];
+  if (b && l) copyText(String(l[b.getAttribute("data-copy")] || ""));
+});
+$("logRows").addEventListener("click", function (e) {
+  var t = e.target.closest("[data-act]");
+  if (t) {
+    var act = t.getAttribute("data-act"), id = t.getAttribute("data-id");
+    if (act === "detail") showLogDetail(id);
+    else if (act === "del") deleteLogs([id]);
+    else if (act === "retry") loadLogs(logs.page, true);
+    return;
+  }
+  var tr = e.target.closest("tr.rw");
+  if (tr && !e.target.closest("input,button,a,.sel-cell")) showLogDetail(tr.getAttribute("data-id"));
+});
+$("logRows").addEventListener("change", function (e) {
+  var t = e.target;
+  if (t.getAttribute("data-act") !== "pick") return;
+  var id = t.getAttribute("data-id");
+  if (t.checked) logs.selected[id] = true; else delete logs.selected[id];
+  renderLogs();
+});
+$("logAllCheck").onchange = function () {
+  logs.items.forEach(function (l) { if ($("logAllCheck").checked) logs.selected[l.id] = true; else delete logs.selected[l.id]; });
+  renderLogs();
+};
+$("logBatchClear").onclick = function () { logs.selected = {}; renderLogs(); };
+$("logBatchDelete").onclick = function () { deleteLogs(selectedLogIds()); };
+$("logRefresh").innerHTML = ICON.refresh;
+$("logRefresh").onclick = function () { loadLogs(logs.page, true); };
+$("logPrev").onclick = function () { if (logs.page > 1) { logs.selected = {}; loadLogs(logs.page - 1).then(function () { writeHash(false); }); } };
+$("logNext").onclick = function () { if (logs.page < logs.pages) { logs.selected = {}; loadLogs(logs.page + 1).then(function () { writeHash(false); }); } };
+$("logSize").onchange = function () {
+  logs.size = parseInt($("logSize").value, 10) || 20; store.set("flowLogSize", String(logs.size));
+  logs.selected = {}; logs.page = 1; loadLogs(1).then(function () { writeHash(false); });
+};
+
+/* ---------- view / hash routing ---------- */
+
+var VIEWS = ["accounts", "logs", "settings"];
+var lastHash = "";
+
+function readHash() {
+  var h = location.hash.replace(/^#\/?/, ""), i = h.indexOf("?");
+  var v = i < 0 ? h : h.slice(0, i);
+  return { view: VIEWS.indexOf(v) >= 0 ? v : "accounts", qs: new URLSearchParams(i < 0 ? "" : h.slice(i + 1)) };
+}
+
+function writeHash(push) {
+  if (!key) return;
+  var qs = new URLSearchParams();
+  if (view === "accounts") {
+    if (accState.status !== "all") qs.set("status", accState.status);
+    if (accState.q) qs.set("q", accState.q);
+    if (accState.page > 1) qs.set("page", String(accState.page));
+  } else if (view === "logs" && logs.page > 1) qs.set("page", String(logs.page));
+  var s = qs.toString(), h = "#/" + view + (s ? "?" + s : "");
+  lastHash = h;
+  if (h === location.hash) return;
+  if (push) location.hash = h; else history.replaceState(null, "", h);
+}
+
+function setView(v, fromHash) {
+  view = v;
   Array.prototype.forEach.call(document.querySelectorAll(".nav-item"), function (b) {
-    b.classList.toggle("active", b.getAttribute("data-view") === view);
+    if (b.getAttribute("data-view") === v) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current");
   });
-  Array.prototype.forEach.call(document.querySelectorAll(".view"), function (s) {
-    s.hidden = s.getAttribute("data-view") !== view;
-  });
-  if (view === "logs") loadLogs(logs.page);
+  Array.prototype.forEach.call(document.querySelectorAll(".view"), function (s) { s.hidden = s.getAttribute("data-view") !== v; });
+  closeMenu();
+  if (v === "logs") loadLogs(logs.page);
+  else if (v === "accounts") refresh();
+  else syncSettings();
+  if (!fromHash) writeHash(true);
 }
 
+function applyHash() {
+  var h = readHash();
+  if (h.view === "accounts") {
+    var st = h.qs.get("status");
+    accState.status = ["ok", "cool", "bad", "off"].indexOf(st) >= 0 ? st : "all";
+    accState.q = h.qs.get("q") || "";
+    $("accSearch").value = accState.q;
+    accState.page = Math.max(1, parseInt(h.qs.get("page"), 10) || 1);
+    accState.selected = {};
+    if (accState.loaded) renderAccounts();
+  } else if (h.view === "logs") logs.page = Math.max(1, parseInt(h.qs.get("page"), 10) || 1);
+  setView(h.view, true);
+  writeHash(false);
+}
+
+window.addEventListener("hashchange", function () {
+  if (!key || $("app").hidden || location.hash === lastHash) return;
+  applyHash();
+});
 Array.prototype.forEach.call(document.querySelectorAll(".nav-item"), function (b) {
   b.onclick = function () { setView(b.getAttribute("data-view")); };
 });
 
-$("logRefresh").onclick = function () { loadLogs(logs.page); toast("已刷新"); };
-$("logPrev").onclick = function () { if (logs.page > 1) loadLogs(logs.page - 1); };
-$("logNext").onclick = function () { if (logs.page < logs.pages) loadLogs(logs.page + 1); };
-$("logAllCheck").onchange = function () {
-  logs.selected = {};
-  if ($("logAllCheck").checked) logs.items.forEach(function (l) { logs.selected[l.id] = true; });
-  renderLogs();
-};
-$("logSelectAll").onclick = function () {
-  if (selectedIds().length === logs.items.length) logs.selected = {};
-  else logs.items.forEach(function (l) { logs.selected[l.id] = true; });
-  renderLogs();
-};
-$("logDeleteSel").onclick = function () { deleteLogs(selectedIds(), "删除所选 " + selectedIds().length + " 条日志？"); };
+/* ---------- auto refresh / settings ---------- */
 
-/* ---------- account modal ---------- */
-
-function openModal() {
-  $("modal").hidden = false;
-  setTimeout(function () { $("accId").focus(); }, 0);
+function autoOn() { return store.get("flowAutoRefresh") !== "0"; }
+function refreshSec() { return parseInt(store.get("flowRefreshSec"), 10) || 5; }
+function stopTimer() { if (timer) { clearInterval(timer); timer = null; } }
+function startTimer() { stopTimer(); if (autoOn()) timer = setInterval(tick, refreshSec() * 1000); }
+function tick() {
+  if (!key || $("app").hidden || document.hidden || overlays.length) return;
+  if (view === "accounts") refresh(); else if (view === "logs") loadLogs(logs.page);
 }
-function closeModal() {
-  $("modal").hidden = true;
-  $("cookie").value = "";
+function syncAuto() {
+  Array.prototype.forEach.call(document.querySelectorAll(".js-auto"), function (c) { c.checked = autoOn(); });
 }
+function syncSettings() {
+  applyThemeIcon();
+  $("refreshSec").value = String(refreshSec());
+  syncAuto();
+}
+Array.prototype.forEach.call(document.querySelectorAll(".js-auto"), function (c) {
+  c.onchange = function () { store.set("flowAutoRefresh", c.checked ? "1" : "0"); syncAuto(); startTimer(); };
+});
+$("refreshSec").onchange = function () { store.set("flowRefreshSec", $("refreshSec").value); startTimer(); };
+document.addEventListener("visibilitychange", function () { if (!document.hidden) tick(); });
 
-$("openModal").onclick = openModal;
-$("closeModal").onclick = closeModal;
-$("cancelModal").onclick = closeModal;
-$("modal").addEventListener("click", function (e) { if (e.target === $("modal")) closeModal(); });
-$("logModal").addEventListener("click", function (e) { if (e.target === $("logModal")) $("logModal").hidden = true; });
-$("closeLogModal").onclick = function () { $("logModal").hidden = true; };
+/* ---------- keyboard ---------- */
+
 document.addEventListener("keydown", function (e) {
-  if (e.key !== "Escape") return;
-  if (!$("modal").hidden) closeModal();
-  if (!$("logModal").hidden) $("logModal").hidden = true;
+  var top = overlays[overlays.length - 1];
+  var typing = /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName);
+  if (top) {
+    if (e.key === "Escape") { e.preventDefault(); closeOverlay(top.el); }
+    else if (e.key === "Tab") trapFocus(e, top.el);
+    else if (top.el.id === "logModal" && !typing && (e.key === "ArrowLeft" || e.key === "ArrowRight")) { e.preventDefault(); stepLog(e.key === "ArrowLeft" ? -1 : 1); }
+    else if (top.el.id === "modal" && (e.ctrlKey || e.metaKey) && e.key === "Enter") { e.preventDefault(); saveAccount(); }
+    return;
+  }
+  if (e.key === "Escape" && !$("moreMenu").hidden) { closeMenu(); $("moreBtn").focus(); return; }
+  if (e.key === "/" && view === "accounts" && !$("app").hidden && !typing && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    e.preventDefault(); $("accSearch").focus();
+  }
 });
 
-$("saveAccount").onclick = function () {
-  var text = $("cookie").value.trim();
-  var id = $("accId").value.trim();
-  if (!id) { toast("请填写账号 ID", "bad"); return; }
-  if (!text) { toast("请先粘贴 Cookie", "bad"); return; }
-  var body = { id: id };
-  if (text.charAt(0) === "[" || text.charAt(0) === "{") {
-    try { body.cookies = JSON.parse(text); } catch (e) { toast("JSON 解析失败", "bad"); return; }
-  } else {
-    body.cookie = text;
-  }
-  $("saveAccount").disabled = true;
-  api("/admin/api/accounts", { method: "POST", body: JSON.stringify(body) }).then(function () {
-    toast("已保存 " + id, "ok");
-    closeModal();
-    refresh();
-  }).catch(function (e) {
-    if (e.message !== "unauthorized") toast("保存失败：" + e.message, "bad");
-  }).then(function () { $("saveAccount").disabled = false; });
-};
+/* ---------- boot ---------- */
 
-$("loginBtn").onclick = login;
-$("key").addEventListener("keydown", function (e) { if (e.key === "Enter") login(); });
-$("logout").onclick = function () { showLogin("已退出", "ok"); };
-
+$("rows")._special = true; $("rows").innerHTML = skeletonRows(4);
+$("logRows")._special = true; $("logRows").innerHTML = skeletonRows(5);
+$("accSize").value = String(accState.size);
+$("logSize").value = String(logs.size);
+$("remember").checked = store.get("flowRemember") === "1";
 applyThemeIcon();
-var saved = localStorage.getItem("flowAdminKey");
-if (saved) {
-  key = saved;
-  api("/admin/api/accounts").then(showApp).catch(function () { showLogin("密钥已失效，请重新输入", "bad"); });
+syncSettings();
+
+var savedKey = null;
+try { savedKey = sessionStorage.getItem("flowAdminKey"); } catch (_) {}
+savedKey = savedKey || store.get("flowAdminKey");
+if (savedKey) {
+  key = savedKey;
+  api("/admin/api/accounts", { noKick: true }).then(function () { showApp(); }, function (e) {
+    if (e.code === 401) showLogin("密钥已失效，请重新输入", "bad");
+    else showLogin("无法连接服务：" + e.message, "bad", true);
+  });
 } else {
   showLogin("");
 }
